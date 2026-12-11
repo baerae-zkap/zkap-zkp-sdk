@@ -1,6 +1,6 @@
 {
   "name": "@baerae/zkap-zkp-node",
-  "version": "0.1.14",
+  "version": "0.2.0",
   "description": "Node.js native bindings for zkap-zkp (napi-rs)",
   "main": "index.js",
   "types": "index.d.ts",

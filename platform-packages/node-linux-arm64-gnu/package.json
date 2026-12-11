@@ -1,6 +1,6 @@
 {
   "name": "@baerae/zkap-zkp-node-linux-arm64-gnu",
-  "version": "0.1.14",
+  "version": "0.2.0",
   "description": "Linux arm64 (glibc) binary for @baerae/zkap-zkp-node",
   "os": [
     "linux"

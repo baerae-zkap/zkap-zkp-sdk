@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Added
 
 - **`loadRelease({ releaseDir, shape, expected })` pins a release.** `expected` holds the lowercase sha256 hex of `<shape>-SHA256SUMS` (`sums`) and of `witness_gen.json` (`witnessGenJson`). `loadRelease` checks both in the read it uses, throws `code: 'RELEASE_PIN_MISMATCH'` on a mismatch, and stages `witness_gen.{wasm,json}` in a directory of the staged bundle named for the `witness_gen.json` sha256, returning `witnessGenPath` and `witnessGenSidecarPath`, so two releases that share CRS sums but not a witness generator never overwrite each other's files. Since every staged artifact is checked against `SHA256SUMS` and the wasm against `witness_gen.json`, the two digests pin everything `prove` reads, as long as callers prove with the returned witness paths. Rust: `load_release(dir, shape, Option<&ReleasePins>)`, `LoadedRelease::witness_gen`.
