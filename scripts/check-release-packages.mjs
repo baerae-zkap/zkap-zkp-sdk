@@ -51,7 +51,12 @@ const RELEASE_PACKAGES = [
   },
 ]
 
-const expectedVersion = process.argv[2]
+// Committed mode (default) checks the repository as committed. `--injected`
+// checks sdk-node after the release workflow adds its platform
+// optionalDependencies, just before publish.
+const args = process.argv.slice(2)
+const injected = args.includes('--injected')
+const expectedVersion = args.find((arg) => !arg.startsWith('--'))
 const packages = RELEASE_PACKAGES.map(({ path, name }) => ({
   path,
   name,
@@ -150,7 +155,6 @@ if (expectedVersion && version !== expectedVersion) {
 const sdkPkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp')
 const sdkNodePkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp-node')
 const platformPackages = packages.filter((pkg) => pkg.name.startsWith('@baerae/zkap-zkp-node-'))
-const platformPackageNames = new Set(platformPackages.map((pkg) => pkg.name))
 const platformTargets = new Set([
   'x86_64-apple-darwin',
   'aarch64-apple-darwin',
@@ -182,21 +186,19 @@ for (const depPkg of [sdkNodePkg]) {
   }
 }
 
-for (const platformPkg of platformPackages) {
-  const depVersion = sdkNodePkg.json.optionalDependencies?.[platformPkg.name]
-  if (depVersion !== version) {
-    console.error(
-      `packages/sdk-node/package.json must optionalDepend on ${platformPkg.name}@${version}, found ${depVersion}`,
-    )
-    process.exit(1)
-  }
-}
-
-for (const depName of Object.keys(sdkNodePkg.json.optionalDependencies ?? {})) {
-  if (depName.startsWith('@baerae/zkap-zkp-node-') && !platformPackageNames.has(depName)) {
-    console.error(`packages/sdk-node/package.json has unexpected platform optionalDependency ${depName}`)
-    process.exit(1)
-  }
+// The platform versions are unpublished until the release runs, so they are
+// never committed (the lockfile could not record them).
+const expectedOptional = injected
+  ? platformPackages.map((pkg) => `${pkg.name}@${version}`).sort()
+  : []
+const actualOptional = Object.entries(sdkNodePkg.json.optionalDependencies ?? {})
+  .map(([name, range]) => `${name}@${range}`)
+  .sort()
+if (actualOptional.join() !== expectedOptional.join()) {
+  console.error(
+    `packages/sdk-node/package.json optionalDependencies must be [${expectedOptional.join(', ')}], found [${actualOptional.join(', ')}]`,
+  )
+  process.exit(1)
 }
 
 for (const target of platformTargets) {
@@ -229,4 +231,4 @@ for (const pkg of packages) {
   }
 }
 
-console.log(`Release packages validated at version ${version}`)
+console.log(`Release packages validated at version ${version}${injected ? ' (injected)' : ''}`)

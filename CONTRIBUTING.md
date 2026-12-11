@@ -61,32 +61,46 @@ cd packages/sdk-wasm && wasm-pack test --node
 
 ## Release
 
-Release versions are committed in each publishable `package.json`. To prepare a release,
-sync all package versions first:
+A release is one PR and a tag.
 
-```bash
-node scripts/sync-versions.mjs <version>
-# Example: node scripts/sync-versions.mjs 0.2.0
-```
+1. On a branch from `develop`, set the version everywhere:
 
-This updates the 8 publishable packages and synchronizes the internal package references in
-`packages/sdk` and `packages/sdk-node`.
+   ```bash
+   node scripts/sync-versions.mjs <version>
+   # Example: node scripts/sync-versions.mjs 0.2.0
+   ```
 
-Release rules:
+   This sets the version of the 10 publishable packages (6 Node platform packages and
+   4 SDK packages), the `@baerae/zkap-zkp` peer dependency on `@baerae/zkap-zkp-node`, and
+   the matching workspace entries in [`package-lock.json`](./package-lock.json). It edits
+   the lockfile in place and never runs `npm install`; do not regenerate the lockfile for a
+   release.
+2. Move the `[Unreleased]` notes in [`CHANGELOG.md`](./CHANGELOG.md) under
+   `## [<version>] - <date>`, and open the PR.
+3. After it merges into `develop`, tag the merge commit `v<version>` and push the tag. The tag
+   runs [`.github/workflows/release.yml`](./.github/workflows/release.yml), the only way to
+   publish.
 
-1. Commit the synchronized version changes before tagging.
-2. Keep the root [`package-lock.json`](./package-lock.json) committed and up to date only when dependencies change.
-3. Publish only through [`.github/workflows/release.yml`](./.github/workflows/release.yml).
-4. The workflow validates:
-   - all publishable package versions match the tag
-   - internal package dependency versions are synchronized
-   - each package version is newer than the npm `latest` tag, unless it is the first publish
-5. Publish order is fixed:
-   - platform packages
-   - `@baerae/zkap-zkp-node`
-   - `@baerae/zkap-zkp-wasm`
-   - `@baerae/zkap-zkp-react-native`
-   - `@baerae/zkap-zkp`
+The Node platform packages (`@baerae/zkap-zkp-node-<platform>`) are not in
+`packages/sdk-node/package.json` or the lockfile: each release version is unpublished until
+the release runs, so npm cannot lock it. The release workflow adds all 6 at the release
+version to sdk-node's `optionalDependencies` before the packed consumer smoke and
+publish, and `node scripts/check-release-packages.mjs <version> --injected` checks the
+result. Without `--injected` the script checks the committed state.
+
+The workflow validates:
+
+- all publishable package versions match the tag
+- internal package dependency versions are synchronized
+- each package version is newer than the npm `latest` tag, unless it is the first publish
+
+Publish order is fixed:
+
+- platform packages
+- `@baerae/zkap-zkp-node`
+- `@baerae/zkap-zkp-wasm`
+- `@baerae/zkap-zkp-react-native`
+- `@baerae/zkap-zkp`
 
 Trusted publishing notes:
 
