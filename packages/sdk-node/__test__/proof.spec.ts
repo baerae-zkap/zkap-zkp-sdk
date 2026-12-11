@@ -1,5 +1,5 @@
 /**
- * NAPI-level tests for the post-refactor `prove(config, request)` surface.
+ * NAPI-level tests for the `prove(request)` surface.
  *
  * The Rust signature now takes a `manifestDir` and a structured
  * `credentials[]` array (one entry per JWT) instead of the legacy
@@ -42,7 +42,7 @@
  */
 
 import test from 'ava'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { constants, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -83,6 +83,13 @@ if (manifestDirMissing && !binaryMissing) {
 }
 
 const itWithCrs = binaryMissing || manifestDirMissing ? test.skip : test
+
+// witness_gen.{wasm,json}; ZKAP_WITNESS_GEN_DIR points at them, default beside the bundle.
+const WITNESS_GEN_DIR = process.env['ZKAP_WITNESS_GEN_DIR'] ?? MANIFEST_DIR
+const WITNESS_GEN = {
+  witnessGenPath: join(WITNESS_GEN_DIR, 'witness_gen.wasm'),
+  witnessGenSidecarPath: join(WITNESS_GEN_DIR, 'witness_gen.json'),
+}
 
 // Lazily read the circuit config from the bundle so the placeholder request
 // matches the bundle's `n / k / tree_height`.
@@ -158,6 +165,7 @@ function placeholderRequest(cfg: CircuitParams) {
 
   return {
     manifestDir: MANIFEST_DIR,
+    ...WITNESS_GEN,
     random: ZERO_FE,
     hSignUserOp: ZERO_FE,
     anchor: Array.from({ length: anchorLen }, () => ZERO_FE),
@@ -187,7 +195,7 @@ itWithCrs(
     // witness pipeline is wired
     // and the failure surfaces as an exception (not a panic, not a
     // success).
-    const err = t.throws(() => prove(CONFIG, req), { instanceOf: Error })
+    const err = t.throws(() => prove(req), { instanceOf: Error })
     t.truthy(err?.message, 'error must carry a non-empty message')
   },
 )
@@ -199,6 +207,7 @@ itWithCrs(
 it('prove: nonexistent manifest dir throws', (t) => {
   const req = {
     manifestDir: '/tmp/zkap-this-path-does-not-exist',
+    ...WITNESS_GEN,
     random: ZERO_FE,
     hSignUserOp: ZERO_FE,
     anchor: [ZERO_FE],
@@ -212,15 +221,14 @@ it('prove: nonexistent manifest dir throws', (t) => {
       },
     ],
   }
-  // Pass a dummy config — `prove` ignores it and loads CircuitConfig from
-  // the manifest dir, but napi requires the param to be shape-valid.
-  t.throws(() => prove(dummyConfig(), req), { instanceOf: Error })
+  t.throws(() => prove(req), { instanceOf: Error })
 })
 
 it('prove: manifest dir missing manifest.json throws', (t) => {
   const emptyDir = mkdtempSync(join(tmpdir(), 'zkap-empty-manifest-'))
   const req = {
     manifestDir: emptyDir,
+    ...WITNESS_GEN,
     random: ZERO_FE,
     hSignUserOp: ZERO_FE,
     anchor: [ZERO_FE],
@@ -234,7 +242,7 @@ it('prove: manifest dir missing manifest.json throws', (t) => {
       },
     ],
   }
-  t.throws(() => prove(dummyConfig(), req), { instanceOf: Error })
+  t.throws(() => prove(req), { instanceOf: Error })
 })
 
 it('prove: manifest dir with malformed manifest.json throws', (t) => {
@@ -242,6 +250,7 @@ it('prove: manifest dir with malformed manifest.json throws', (t) => {
   writeFileSync(join(dir, 'manifest.json'), '{ not valid json')
   const req = {
     manifestDir: dir,
+    ...WITNESS_GEN,
     random: ZERO_FE,
     hSignUserOp: ZERO_FE,
     anchor: [ZERO_FE],
@@ -255,7 +264,7 @@ it('prove: manifest dir with malformed manifest.json throws', (t) => {
       },
     ],
   }
-  t.throws(() => prove(dummyConfig(), req), { instanceOf: Error })
+  t.throws(() => prove(req), { instanceOf: Error })
 })
 
 // ---------------------------------------------------------------------------
@@ -266,7 +275,7 @@ itWithCrs('prove: wrong number of credentials throws (credentials.len != k)', (t
   const cfg = CONFIG!
   const req = placeholderRequest(cfg)
   req.credentials = [...req.credentials, ...req.credentials] // 2x → mismatch
-  t.throws(() => prove(cfg, req), { instanceOf: Error })
+  t.throws(() => prove(req), { instanceOf: Error })
 })
 
 itWithCrs('prove: wrong merkle_path length throws (path.len != tree_height)', (t) => {
@@ -274,7 +283,7 @@ itWithCrs('prove: wrong merkle_path length throws (path.len != tree_height)', (t
   const req = placeholderRequest(cfg)
   // truncate every credential's merkle_path
   req.credentials = req.credentials.map((c) => ({ ...c, merklePath: c.merklePath.slice(0, -1) }))
-  t.throws(() => prove(cfg, req), { instanceOf: Error })
+  t.throws(() => prove(req), { instanceOf: Error })
 })
 
 itWithCrs('prove: merkle_leaf_idx out of range throws', (t) => {
@@ -283,13 +292,12 @@ itWithCrs('prove: merkle_leaf_idx out of range throws', (t) => {
   // 2^tree_height is the exclusive upper bound; pick something safely past it.
   const oob = Math.min(Number.MAX_SAFE_INTEGER, 2 ** Math.min(cfg.treeHeight, 30) + 1)
   req.credentials = req.credentials.map((c) => ({ ...c, merkleLeafIdx: oob }))
-  t.throws(() => prove(cfg, req), { instanceOf: Error })
+  t.throws(() => prove(req), { instanceOf: Error })
 })
 
 itWithCrs('verify: an empty batch is an error, whatever its shared inputs', (t) => {
-  const timing = { loadMs: 0, synthesizeMs: 0, proveMs: 0, totalMs: 0, backend: '', proofMode: '' }
   for (const sharedInputs of [Array(6).fill(ZERO_FE), ['not-hex', 'x', 'x', 'x', 'x', 'x']]) {
-    const empty = { proofs: [], sharedInputs, partialRhsList: [], jwtExpList: [], timing }
+    const empty = { proofs: [], sharedInputs, partialRhsList: [], jwtExpList: [] }
     t.throws(() => verify(MANIFEST_DIR, empty), { instanceOf: Error })
   }
 })
@@ -335,7 +343,7 @@ function runHappyPath(t: import('ava').ExecutionContext, fixturePath: string): v
     witnessGenPath: fixture.witnessGenPath,
     witnessGenSidecarPath: fixture.witnessGenSidecarPath,
   }
-  const out = prove(fixture.config, req)
+  const out = prove(req)
 
   const k = fixture.config.k
   t.true(Array.isArray(out.proofs), 'proofs is an array')
@@ -393,7 +401,7 @@ itTamper('verify: rejects a proof whose shared `hanchor` was tampered with', (t)
     witnessGenPath: fixture.witnessGenPath,
     witnessGenSidecarPath: fixture.witnessGenSidecarPath,
   }
-  const out = prove(fixture.config, req)
+  const out = prove(req)
 
   // Control: untampered out must verify.
   t.true(verify(fixture.manifestDir, out).allValid, 'control: honest proof must verify')
@@ -412,11 +420,30 @@ itTamper('verify: rejects a proof whose shared `hanchor` was tampered with', (t)
   for (const ok of v.results) t.false(ok, 'every proof bound to the tampered hanchor must reject')
 })
 
+// — verify takes the four proof arrays and reuses the bundle prove loaded —
+itTamper('verify: takes the proof arrays alone and reuses the bundle prove loaded', (t) => {
+  t.timeout(600_000)
+  const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture
+  const dir = mkdtempSync(join(tmpdir(), 'zkap-bundle-copy-'))
+  cpSync(fixture.manifestDir, dir, { recursive: true, mode: constants.COPYFILE_FICLONE })
+  const out = prove({
+    ...fixture.request,
+    manifestDir: dir,
+    witnessGenPath: fixture.witnessGenPath,
+    witnessGenSidecarPath: fixture.witnessGenSidecarPath,
+  })
+  rmSync(join(dir, 'pk.bin'))
+  rmSync(join(dir, 'pvk.bin'))
+  const { proofs, sharedInputs, partialRhsList, jwtExpList } = out
+  t.true(verify(dir, { proofs, sharedInputs, partialRhsList, jwtExpList }).allValid)
+  rmSync(dir, { recursive: true, force: true })
+})
+
 // — Malformed proof points: `verify` must reject them, as the on-chain verifier does —
 itTamper('verify: rejects an off-subgroup point and a non-canonical x + p coordinate', (t) => {
   t.timeout(600_000)
   const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture
-  const out = prove(fixture.config, {
+  const out = prove({
     ...fixture.request,
     manifestDir: fixture.manifestDir,
     witnessGenPath: fixture.witnessGenPath,
@@ -445,7 +472,7 @@ itTamper('verify: rejects an off-subgroup point and a non-canonical x + p coordi
 itTamper('verify: rejects a public input encoded as x + r', (t) => {
   t.timeout(600_000)
   const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture
-  const out = prove(fixture.config, {
+  const out = prove({
     ...fixture.request,
     manifestDir: fixture.manifestDir,
     witnessGenPath: fixture.witnessGenPath,
@@ -462,7 +489,7 @@ itTamper('verify: rejects a public input encoded as x + r', (t) => {
 itTamper('verify: rejects a public input without the 0x prefix', (t) => {
   t.timeout(600_000)
   const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture
-  const out = prove(fixture.config, {
+  const out = prove({
     ...fixture.request,
     manifestDir: fixture.manifestDir,
     witnessGenPath: fixture.witnessGenPath,
@@ -473,26 +500,3 @@ itTamper('verify: rejects a public input without the 0x prefix', (t) => {
     message: /not a 0x hex word/,
   })
 })
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Minimal JsCircuitConfig — `prove` ignores its fields but napi validates shape. */
-function dummyConfig(): CircuitParams {
-  return {
-    maxJwtB64Len: 1024,
-    maxPayloadB64Len: 640,
-    maxAudLen: 155,
-    maxExpLen: 20,
-    maxIssLen: 93,
-    maxNonceLen: 93,
-    maxSubLen: 93,
-    n: 1,
-    k: 1,
-    treeHeight: 1,
-    numAudienceLimit: 5,
-    claims: ['aud', 'exp', 'iss', 'nonce', 'sub'],
-    forbiddenString: 'forbidden',
-  }
-}

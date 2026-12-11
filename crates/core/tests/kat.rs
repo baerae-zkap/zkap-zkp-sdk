@@ -10,7 +10,7 @@ use serde_json::Value;
 use zkap_zkp_core::{
     derive_selector, generate_anchor, generate_audience_hashes, generate_issuer_key_hash,
     AnchorSecret, AudienceHashRequest, CircuitConfig, GenerateAnchorRequest, IssuerKeyHashRequest,
-    F,
+    ProveCredential, ProveRequest, F,
 };
 
 /// `0x` hex (our outputs) or decimal (the dump) to a field element.
@@ -149,4 +149,47 @@ fn claim_length_that_is_not_whole_limbs_is_rejected() {
     .unwrap_err()
     .to_string();
     assert!(e.contains("expected multiple of 31"), "{e}");
+}
+
+/// The request built from the on-chain Merkle path is, byte for byte, the
+/// one the reference circuit proved: the leaf sibling stays first and the
+/// inner siblings are reversed.
+#[test]
+fn prove_request_from_the_onchain_merkle_path_is_the_proven_request() {
+    for dump in [
+        include_str!("fixtures/1-of-1.json"),
+        include_str!("fixtures/3-of-6.json"),
+    ] {
+        let d: Value = serde_json::from_str(dump).unwrap();
+        let r = &d["request"];
+        let credentials = r["credentials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let p = strings(&c["merkle_path"]);
+                let onchain = vec![
+                    p[0].clone(),
+                    p[4].clone(),
+                    p[3].clone(),
+                    p[2].clone(),
+                    p[1].clone(),
+                ];
+                ProveCredential::new(
+                    c["jwt"].as_str().unwrap().into(),
+                    c["rsa_modulus_b64"].as_str().unwrap().into(),
+                    onchain,
+                    c["merkle_leaf_idx"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        let request = ProveRequest {
+            random: r["random"].as_str().unwrap().into(),
+            h_sign_user_op: r["h_sign_user_op"].as_str().unwrap().into(),
+            anchor: strings(&r["anchor"]),
+            merkle_root: r["merkle_root"].as_str().unwrap().into(),
+            credentials,
+        };
+        assert_eq!(serde_json::to_value(&request).unwrap(), *r);
+    }
 }

@@ -79,7 +79,11 @@ export interface JsProveCredential {
   jwt: string
   /** Base64 of the 256-byte RSA-2048 modulus of the issuer key. */
   rsaModulusB64: string
-  /** Merkle authentication path siblings as hex/decimal field-element strings. */
+  /**
+   * Issuer-key Merkle path as the on-chain `getMerklePath()` returns it
+   * (leaf sibling first, then bottom to top), hex/decimal field elements.
+   * `prove` reorders it for the circuit.
+   */
   merklePath: Array<string>
   /** Merkle leaf index for this credential. */
   merkleLeafIdx: number
@@ -110,11 +114,11 @@ export interface JsProofRequest {
   random: string
   /** Hash of the signed user-op payload — BLS12-381 Fr (hex/decimal). */
   hSignUserOp: string
-  /** Anchor polynomial evaluations (length = `config.n - config.k + 1`). */
+  /** Anchor polynomial evaluations (length = `n - k + 1` of the bundle). */
   anchor: Array<string>
   /** Issuer-key Merkle tree root — BLS12-381 Fr (hex/decimal). */
   merkleRoot: string
-  /** One entry per JWT credential; length must equal `config.k`. */
+  /** One entry per JWT credential; length must equal the bundle's `k`. */
   credentials: Array<JsProveCredential>
 }
 /** Output of `prove`: Solidity-compatible proof strings and split public inputs per JWT. */
@@ -159,13 +163,6 @@ export interface JsProveTiming {
    * and output DTO construction.
    */
   totalMs: number
-  /**
-   * `"wasm"` when the release-provided witness generator drove witness
-   * synthesis.
-   */
-  backend: string
-  /** Proof execution mode used for the returned proof set. */
-  proofMode: string
   /** Peak process RSS observed during the proof phase, in MiB. */
   proofPeakRssMb?: number
   /** Peak process RSS increase over the proof phase baseline, in MiB. */
@@ -176,27 +173,6 @@ export interface JsProveTiming {
   wasmCallMs?: number
   /** Wall-clock milliseconds spent deserializing the witness bundles. */
   witnessDeserializeMs?: number
-  /** Optional sequential-vs-parallel proof comparison for benchmark runs. */
-  parallelComparison?: JsParallelProveComparison
-}
-/** Sequential-vs-parallel proof timing and peak RSS comparison. */
-export interface JsParallelProveComparison {
-  /** Sequential proof wall-clock milliseconds. */
-  sequentialProveMs: number
-  /** Sequential proof peak process RSS in MiB. */
-  sequentialPeakRssMb?: number
-  /** Sequential proof peak process RSS increase in MiB. */
-  sequentialPeakRssDeltaMb?: number
-  /** Parallel proof wall-clock milliseconds. */
-  parallelProveMs: number
-  /** Parallel proof peak process RSS in MiB. */
-  parallelPeakRssMb?: number
-  /** Parallel proof peak process RSS increase in MiB. */
-  parallelPeakRssDeltaMb?: number
-  /** `parallel_prove_ms - sequential_prove_ms`. */
-  proveMsDelta: number
-  /** `parallel_peak_rss_mb - sequential_peak_rss_mb`, when both are available. */
-  peakRssMbDelta?: number
 }
 /** Detail timing for a cold `prepareProver(manifestDir)` load. */
 export interface JsPrepareProverTiming {
@@ -218,10 +194,6 @@ export interface JsPrepareProverTiming {
   circuitConfigMs: number
   /** Time spent checking the optional EVM verifier artifact. */
   evmVerifierMs: number
-  /** Time spent loading `witness_gen.wasm`. */
-  witnessGenWasmMs: number
-  /** Time spent moving artifacts into the cached prepared proving state. */
-  preparedMs: number
   /** Time spent compiling `witness_gen.wasm` into a cached wasmtime module. */
   wasmCompileMs: number
 }
@@ -252,7 +224,7 @@ export declare function prepareProver(manifestDir: string, witnessGenPath: strin
  * (rayon-parallel, order-preserving) against the bundled proving key and
  * prepared matrices and assembles the canonical `ProveResponse`.
  */
-export declare function prove(config: JsCircuitConfig, request: JsProofRequest): JsProofOutput
+export declare function prove(request: JsProofRequest): JsProofOutput
 /** Inputs for `loadRelease`. */
 export interface JsLoadReleaseOpts {
   /**
@@ -322,19 +294,24 @@ export interface JsVerifyOutput {
   allValid: boolean
 }
 /**
- * Verify a batch of proofs produced by `prove` against the
- * `PreparedVerifyingKey` registered in `manifestDir`'s
- * `manifest.json` (`pvk.bin`). The function does no synthesize work;
- * it parses `proofs[i]` (the 16 on-chain words `prove` returns, rejecting
- * non-canonical Fp and points off the BLS12-381 subgroup), recomposes
- * the canonical 8-element public-input vector
- * `[hanchor, h_a, root, h_sign_user_op, jwt_exp[i], partial_rhs[i],
- *   lhs, h_aud_list]` from `proofOutput`, and runs
- * `zkap_zkp_core::verify` (which wraps the bundled prepared verifying
- * key) against every entry, so this crate never borrows `pvk` directly.
- *
- * `manifestDir` is the same path used by `prove`. The manifest
- * SHA gate (`ArtifactSet::load`) is re-applied so a bundle that
- * was tampered with after prove() still fails here.
+ * The proof fields of a `prove` output, as `verify` takes them. A full
+ * `prove` output (with `timing`) is accepted as is.
  */
-export declare function verify(manifestDir: string, proofOutput: JsProofOutput): JsVerifyOutput
+export interface JsVerifyInput {
+  /** Per proof, the 16 on-chain words `prove` returns. */
+  proofs: Array<Array<string>>
+  /** The 6 shared public inputs, `0x` hex. */
+  sharedInputs: Array<string>
+  /** `partial_rhs` per proof, `0x` hex. */
+  partialRhsList: Array<string>
+  /** `jwt_exp` per proof, `0x` hex. */
+  jwtExpList: Array<string>
+}
+/**
+ * Verify a batch of proofs produced by `prove` against `pvk.bin` of the
+ * bundle at `manifestDir`. Every proof word and public input is parsed
+ * first: a non-canonical Fp, a point off the BLS12-381 subgroup, an input
+ * without `0x` or at or above `r`, or an empty batch is an error. The
+ * bundle is loaded once per process and shared with `prove`.
+ */
+export declare function verify(manifestDir: string, proofOutput: JsVerifyInput): JsVerifyOutput

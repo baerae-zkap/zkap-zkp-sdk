@@ -11,11 +11,10 @@ synchronous. Both expose the hash helpers, `loadRelease`, `loadCircuitConfig`,
 `prepareProver`, `prove` and `verify`.
 
 ```ts
-import { loadCircuitConfig, loadRelease, prove } from '@baerae/zkap-zkp/node'
+import { loadRelease, prove } from '@baerae/zkap-zkp/node'
 
 const release = await loadRelease({ releaseDir: '/path/to/flat-release', shape: '3-of-6' })
-const config = await loadCircuitConfig(release.stagedDir)
-const proof = await prove(config, { ...request, manifestDir: release.stagedDir })
+const proof = await prove({ ...request, manifestDir: release.stagedDir, witnessGenPath, witnessGenSidecarPath })
 ```
 
 ```ts

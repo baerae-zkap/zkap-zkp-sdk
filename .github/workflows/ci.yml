@@ -18,6 +18,15 @@ jobs:
         run: cargo clippy --workspace -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+      - name: iOS FFI header matches the UniFFI library
+        run: |
+          cargo build -p zkap-uniffi-bindings
+          cargo run -q -p zkap-uniffi-bindings --bin uniffi-bindgen -- generate \
+            --language swift --no-format --crate zkap_uniffi_bindings \
+            --out-dir target/swift-bindings target/debug/libzkap_uniffi_bindings.so
+          diff -u packages/sdk-react-native/ios/include/zkap_uniffi_bindingsFFI.h \
+            target/swift-bindings/zkap_uniffi_bindingsFFI.h \
+            || { echo "::error::stale iOS FFI header; run node scripts/generate-rn-bindings.mjs"; exit 1; }
 
   lockfile:
     runs-on: ubuntu-latest

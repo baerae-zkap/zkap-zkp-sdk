@@ -106,7 +106,9 @@ pub struct ZkapProveCredential {
     pub jwt: String,
     /// Base64 of the 256-byte RSA-2048 modulus of the issuer key.
     pub rsa_modulus_b64: String,
-    /// Merkle authentication path siblings — BLS12-381 Fr hex/decimal.
+    /// Issuer-key Merkle path as the on-chain `getMerklePath()` returns it
+    /// (leaf sibling first, then bottom to top), BLS12-381 Fr hex/decimal.
+    /// `prove` reorders it for the circuit.
     pub merkle_path: Vec<String>,
     /// Leaf index in the issuer-key Merkle tree.
     pub merkle_leaf_idx: u64,
@@ -139,11 +141,11 @@ pub struct ZkapProofRequest {
     pub random: String,
     /// Hash of the signed user-op payload — BLS12-381 Fr (hex/decimal).
     pub h_sign_user_op: String,
-    /// Anchor polynomial evaluations (length = `config.n - config.k + 1`).
+    /// Anchor polynomial evaluations (length = `n - k + 1` of the bundle).
     pub anchor: Vec<String>,
     /// Issuer-key Merkle tree root — BLS12-381 Fr (hex/decimal).
     pub merkle_root: String,
-    /// One entry per JWT credential; length must equal `config.k`.
+    /// One entry per JWT credential; length must equal the bundle's `k`.
     pub credentials: Vec<ZkapProveCredential>,
 }
 
@@ -303,7 +305,6 @@ pub fn derive_selector(
 /// witness runner. This does not synthesize a witness or generate a proof.
 #[uniffi::export]
 pub fn prepare_witness_inputs(
-    _config: ZkapCircuitConfig,
     request: ZkapProofRequest,
 ) -> Result<ZkapPreparedWitnessInputs, ZkapError> {
     #[cfg(not(feature = "wasm-witness"))]
@@ -353,7 +354,6 @@ pub fn prepare_witness_inputs(
 /// bytes produced outside Rust, e.g. by the iOS WKWebView witness runner.
 #[uniffi::export]
 pub fn prove_from_witness_bundles(
-    _config: ZkapCircuitConfig,
     request: ZkapProofRequest,
     witness: ZkapWitnessBundleBytes,
 ) -> Result<ZkapProofOutput, ZkapError> {
@@ -380,7 +380,6 @@ pub fn prove_from_witness_bundles(
 /// file produced outside Rust. The file is removed after it is read.
 #[uniffi::export]
 pub fn prove_from_witness_bundle_file(
-    _config: ZkapCircuitConfig,
     request: ZkapProofRequest,
     witness: ZkapWitnessBundleFile,
 ) -> Result<ZkapProofOutput, ZkapError> {
@@ -412,10 +411,7 @@ pub fn prove_from_witness_bundle_file(
 /// then routes the synthesized bundles through the
 /// `zkap_zkp_core::prove_bundles` façade against the bundled proving key.
 #[uniffi::export]
-pub fn prove(
-    _config: ZkapCircuitConfig,
-    request: ZkapProofRequest,
-) -> Result<ZkapProofOutput, ZkapError> {
+pub fn prove(request: ZkapProofRequest) -> Result<ZkapProofOutput, ZkapError> {
     #[cfg(not(feature = "wasm-witness"))]
     {
         let _ = request;
@@ -663,11 +659,8 @@ fn to_service_prove_request(request: ZkapProofRequest) -> ProveRequest {
         credentials: request
             .credentials
             .into_iter()
-            .map(|c| ProveCredential {
-                jwt: c.jwt,
-                rsa_modulus_b64: c.rsa_modulus_b64,
-                merkle_path: c.merkle_path,
-                merkle_leaf_idx: c.merkle_leaf_idx,
+            .map(|c| {
+                ProveCredential::new(c.jwt, c.rsa_modulus_b64, c.merkle_path, c.merkle_leaf_idx)
             })
             .collect(),
     }

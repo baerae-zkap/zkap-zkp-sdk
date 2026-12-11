@@ -13,7 +13,7 @@ import { generateHash, loadRelease, prove } from '@baerae/zkap-zkp-node'
 
 const hash = generateHash(['0x1', '0x2'])
 const release = loadRelease({ releaseDir: '/path/to/flat-release', shape: '3-of-6' })
-const proof = prove(config, { manifestDir: release.stagedDir, ...request })
+const proof = prove({ ...request, manifestDir: release.stagedDir, witnessGenPath, witnessGenSidecarPath })
 ```
 
 This package exposes the synchronous napi-rs API and installs only the current

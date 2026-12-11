@@ -243,6 +243,11 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureRes
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_DERIVE_SELECTOR
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_DERIVE_SELECTOR
+RustBuffer uniffi_zkap_uniffi_bindings_fn_func_derive_selector(RustBuffer config, RustBuffer secrets, RustBuffer anchor_evaluations, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_GENERATE_ANCHOR
 #define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_GENERATE_ANCHOR
 RustBuffer uniffi_zkap_uniffi_bindings_fn_func_generate_anchor(RustBuffer config, RustBuffer secrets, RustCallStatus *_Nonnull out_status
@@ -263,9 +268,24 @@ RustBuffer uniffi_zkap_uniffi_bindings_fn_func_generate_hash(RustBuffer messages
 RustBuffer uniffi_zkap_uniffi_bindings_fn_func_generate_leaf_hash(RustBuffer config, RustBuffer iss, RustBuffer pk_b64, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PREPARE_WITNESS_INPUTS
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PREPARE_WITNESS_INPUTS
+RustBuffer uniffi_zkap_uniffi_bindings_fn_func_prepare_witness_inputs(RustBuffer request, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PROVE
 #define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PROVE
-RustBuffer uniffi_zkap_uniffi_bindings_fn_func_prove(RustBuffer config, RustBuffer request, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_zkap_uniffi_bindings_fn_func_prove(RustBuffer request, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PROVE_FROM_WITNESS_BUNDLE_FILE
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PROVE_FROM_WITNESS_BUNDLE_FILE
+RustBuffer uniffi_zkap_uniffi_bindings_fn_func_prove_from_witness_bundle_file(RustBuffer request, RustBuffer witness, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PROVE_FROM_WITNESS_BUNDLES
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_FN_FUNC_PROVE_FROM_WITNESS_BUNDLES
+RustBuffer uniffi_zkap_uniffi_bindings_fn_func_prove_from_witness_bundles(RustBuffer request, RustBuffer witness, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_ZKAP_UNIFFI_BINDINGS_RUSTBUFFER_ALLOC
@@ -528,6 +548,12 @@ void ffi_zkap_uniffi_bindings_rust_future_free_void(uint64_t handle
 void ffi_zkap_uniffi_bindings_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_DERIVE_SELECTOR
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_DERIVE_SELECTOR
+uint16_t uniffi_zkap_uniffi_bindings_checksum_func_derive_selector(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_GENERATE_ANCHOR
 #define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_GENERATE_ANCHOR
 uint16_t uniffi_zkap_uniffi_bindings_checksum_func_generate_anchor(void
@@ -552,9 +578,27 @@ uint16_t uniffi_zkap_uniffi_bindings_checksum_func_generate_leaf_hash(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PREPARE_WITNESS_INPUTS
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PREPARE_WITNESS_INPUTS
+uint16_t uniffi_zkap_uniffi_bindings_checksum_func_prepare_witness_inputs(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PROVE
 #define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PROVE
 uint16_t uniffi_zkap_uniffi_bindings_checksum_func_prove(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PROVE_FROM_WITNESS_BUNDLE_FILE
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PROVE_FROM_WITNESS_BUNDLE_FILE
+uint16_t uniffi_zkap_uniffi_bindings_checksum_func_prove_from_witness_bundle_file(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PROVE_FROM_WITNESS_BUNDLES
+#define UNIFFI_FFIDEF_UNIFFI_ZKAP_UNIFFI_BINDINGS_CHECKSUM_FUNC_PROVE_FROM_WITNESS_BUNDLES
+uint16_t uniffi_zkap_uniffi_bindings_checksum_func_prove_from_witness_bundles(void
     
 );
 #endif

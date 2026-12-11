@@ -347,26 +347,20 @@ export async function generateLeafHash(
  * witness generator supplied via `request.witnessGenPath` +
  * `request.witnessGenSidecarPath` (no longer bundled in the CRS directory).
  */
-export async function prove(
-  config: CircuitConfig,
-  request: ProveRequest,
-): Promise<ProveResult> {
+export async function prove(request: ProveRequest): Promise<ProveResult> {
   ensureInitialized();
-  const nativeConfig = toNativeConfig(config);
   const nativeRequest = toNativeRequest(request);
   if (Platform.OS === 'ios') {
     const prepared = withZkapErrorMessage(() =>
-      nativePrepareWitnessInputs(nativeConfig, nativeRequest)
+      nativePrepareWitnessInputs(nativeRequest)
     );
     const witness = await runIosWitness(prepared);
     return toProofResult(
       withZkapErrorMessage(() =>
-        nativeProveFromWitnessBundleFile(nativeConfig, nativeRequest, witness)
+        nativeProveFromWitnessBundleFile(nativeRequest, witness)
       )
     );
   }
 
-  return toProofResult(
-    withZkapErrorMessage(() => nativeProve(nativeConfig, nativeRequest))
-  );
+  return toProofResult(withZkapErrorMessage(() => nativeProve(nativeRequest)));
 }

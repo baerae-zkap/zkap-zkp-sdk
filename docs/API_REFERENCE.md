@@ -352,8 +352,8 @@ Requires a manifest-backed CRS/proving bundle on disk.
 | `anchor` | `string[]` | Anchor polynomial evaluations (from `generateAnchor`) |
 | `hSignUserOp` | `string` | Signed UserOperation hash |
 | `random` | `string` | Random blinding value |
-| `witnessGenPath` | `string?` | Path to `witness_gen.wasm`. Omit to use `<manifestDir>/witness_gen.wasm` |
-| `witnessGenSidecarPath` | `string?` | Path to the `witness_gen.json` sidecar. Omit to use `<manifestDir>/witness_gen.json`. Must be given together with `witnessGenPath` |
+| `witnessGenPath` | `string` | Path to `witness_gen.wasm` |
+| `witnessGenSidecarPath` | `string` | Path to its `witness_gen.json` sidecar |
 
 ### ProveResult / JsProofOutput
 
@@ -369,8 +369,10 @@ Requires a manifest-backed CRS/proving bundle on disk.
 ```typescript
 import { prove } from '@baerae/zkap-zkp/node';
 
-const result = await prove(config, {
+const result = await prove({
   manifestDir: '/path/to/bundle',
+  witnessGenPath: '/path/to/witness_gen.wasm',
+  witnessGenSidecarPath: '/path/to/witness_gen.json',
   credentials: [...],
   merkleRoot: '...',
   anchor: anchor.evaluations,
@@ -387,8 +389,10 @@ console.log(result.sharedInputs);  // Shared public inputs
 ```typescript
 import { prove } from '@baerae/zkap-zkp-react-native';
 
-const result = await prove(config, {
+const result = await prove({
   manifestDir: '/path/to/bundle',
+  witnessGenPath: '/path/to/witness_gen.wasm',
+  witnessGenSidecarPath: '/path/to/witness_gen.json',
   credentials: [...],
   merkleRoot: '...',
   anchor: anchor.evaluations,

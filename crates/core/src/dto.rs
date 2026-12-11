@@ -92,15 +92,37 @@ pub struct ProveRequest {
     pub credentials: Vec<ProveCredential>,
 }
 
-/// Per-JWT part of [`ProveRequest`].
+/// Per-JWT part of [`ProveRequest`]. Built only by [`ProveCredential::new`],
+/// so every path reaches the witness generator in the circuit's order.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProveCredential {
-    /// Compact JWT `header.payload.signature`.
-    pub jwt: String,
-    /// Base64 of the 256-byte RSA-2048 modulus.
-    pub rsa_modulus_b64: String,
-    /// Merkle siblings, leaf level first.
-    pub merkle_path: Vec<String>,
-    /// Leaf index.
-    pub merkle_leaf_idx: u64,
+    jwt: String,
+    rsa_modulus_b64: String,
+    merkle_path: Vec<String>,
+    merkle_leaf_idx: u64,
+}
+
+impl ProveCredential {
+    /// `jwt` is the compact `header.payload.signature`, `rsa_modulus_b64` the
+    /// base64 of the 256-byte RSA-2048 modulus, and `merkle_path` the issuer-key
+    /// Merkle path as the on-chain `getMerklePath()` returns it: the leaf
+    /// sibling, then the inner siblings bottom to top. The circuit takes the
+    /// leaf sibling first and the inner siblings top to bottom, so those are
+    /// reversed here.
+    pub fn new(
+        jwt: String,
+        rsa_modulus_b64: String,
+        mut merkle_path: Vec<String>,
+        merkle_leaf_idx: u64,
+    ) -> Self {
+        if let Some(inner) = merkle_path.get_mut(1..) {
+            inner.reverse();
+        }
+        Self {
+            jwt,
+            rsa_modulus_b64,
+            merkle_path,
+            merkle_leaf_idx,
+        }
+    }
 }

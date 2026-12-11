@@ -59,7 +59,12 @@ const release = loadRelease({
   releaseDir: '/path/to/flat-release',
   shape: '3-of-6',
 });
-const result = prove(config, { manifestDir: release.stagedDir, ...request });
+const result = prove({
+  ...request,
+  manifestDir: release.stagedDir,
+  witnessGenPath: '/path/to/witness_gen.wasm',
+  witnessGenSidecarPath: '/path/to/witness_gen.json',
+});
 ```
 
 ## Quick Start -- Browser (WebAssembly)
@@ -88,7 +93,7 @@ import { generateHash, generateAnchor, prove } from '@baerae/zkap-zkp-react-nati
 const hash = await generateHash(['0x1', '0x2']);
 
 // Proving expects an app-accessible manifest directory containing the CRS bundle.
-const result = await prove(config, { manifest_dir: manifestDir, ...request });
+const result = await prove({ ...request, manifest_dir: manifestDir });
 ```
 
 > Native binaries (iOS XCFramework, Android `.so`) are bundled in the package.

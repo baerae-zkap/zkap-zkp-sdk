@@ -33,10 +33,9 @@ export interface JsProveCredential {
   jwt: string;
   rsaModulusB64: string;
   /**
-   * Merkle authentication path as returned by the on-chain
-   * `getMerklePath()` (bottom→root: `[leafSibling, inner_1, …, inner_top]`),
-   * passed verbatim. `prove()` reorders it into the circuit's expected order
-   * via `formatMerklePathForCircuit` — do NOT reorder it yourself.
+   * Issuer-key Merkle path as the on-chain `getMerklePath()` returns it
+   * (leaf sibling first, then bottom to top). `prove()` reorders it for the
+   * circuit; do not reorder it yourself.
    */
   merklePath: string[];
   merkleLeafIdx: number;
@@ -45,19 +44,12 @@ export interface JsProveCredential {
 export interface JsProofRequest {
   manifestDir: string;
   /**
-   * Absolute path to the app-fetched `witness_gen.wasm`, distributed
-   * independently of the CRS bundle and verified against the sidecar
-   * (`witnessGenSidecarPath`) + the CRS `ar1cs_blake3` before use.
-   *
-   * Optional at the facade boundary: when both `witnessGenPath` and
-   * `witnessGenSidecarPath` are omitted, the runtime falls back to the
-   * co-located default (`<manifestDir>/witness_gen.wasm` +
-   * `<manifestDir>/witness_gen.json`). The native layer always receives
-   * resolved, non-empty paths.
+   * Path to `witness_gen.wasm`, verified against `witnessGenSidecarPath` and
+   * the bundle's `ar1cs_blake3` before use.
    */
-  witnessGenPath?: string;
-  /** Absolute path to the app-fetched `witness_gen.json` sidecar. */
-  witnessGenSidecarPath?: string;
+  witnessGenPath: string;
+  /** Path to the `witness_gen.json` sidecar of `witnessGenPath`. */
+  witnessGenSidecarPath: string;
   random: string;
   hSignUserOp: string;
   anchor: string[];
@@ -65,30 +57,16 @@ export interface JsProofRequest {
   credentials: JsProveCredential[];
 }
 
-export interface JsParallelProveComparison {
-  sequentialProveMs: number;
-  sequentialPeakRssMb?: number;
-  sequentialPeakRssDeltaMb?: number;
-  parallelProveMs: number;
-  parallelPeakRssMb?: number;
-  parallelPeakRssDeltaMb?: number;
-  proveMsDelta: number;
-  peakRssMbDelta?: number;
-}
-
 export interface JsProveTiming {
   loadMs: number;
   synthesizeMs: number;
   proveMs: number;
   totalMs: number;
-  backend: string;
-  proofMode: string;
   proofPeakRssMb?: number;
   proofPeakRssDeltaMb?: number;
   wasmInstantiateMs?: number;
   wasmCallMs?: number;
   witnessDeserializeMs?: number;
-  parallelComparison?: JsParallelProveComparison;
 }
 
 export interface JsProofOutput {
@@ -109,8 +87,6 @@ export interface JsPrepareProverTiming {
   pvkMs: number;
   circuitConfigMs: number;
   evmVerifierMs: number;
-  witnessGenWasmMs: number;
-  preparedMs: number;
   wasmCompileMs: number;
 }
 
@@ -132,6 +108,13 @@ export interface JsLoadReleaseResult {
   releaseSha: string;
 }
 
+export interface JsVerifyInput {
+  proofs: string[][];
+  sharedInputs: string[];
+  partialRhsList: string[];
+  jwtExpList: string[];
+}
+
 export interface JsVerifyOutput {
   results: boolean[];
   allValid: boolean;
@@ -144,17 +127,10 @@ export type AudHashResult = JsAudHashResult;
 export type ProveCredential = JsProveCredential;
 export type ProofRequest = JsProofRequest;
 export type ProveTiming = JsProveTiming;
-export type ParallelProveComparison = JsParallelProveComparison;
 export type PrepareProverResult = JsPrepareProverResult;
 export type PrepareProverTiming = JsPrepareProverTiming;
 export type LoadReleaseOpts = JsLoadReleaseOpts;
 export type LoadReleaseResult = JsLoadReleaseResult;
+export type VerifyInput = JsVerifyInput;
 export type VerifyOutput = JsVerifyOutput;
-
-export interface ProofOutput {
-  proofs: string[][];
-  sharedInputs: string[];
-  partialRhsList: string[];
-  jwtExpList: string[];
-  timing?: ProveTiming;
-}
+export type ProofOutput = JsProofOutput;

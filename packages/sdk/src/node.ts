@@ -12,23 +12,21 @@ import {
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseCircuitConfig } from './circuit-config';
-import { withFormattedMerklePaths } from './merkle';
 import type {
   AnchorResult,
   AudHashResult,
   CircuitConfig,
-  JsProofOutput,
   LoadReleaseOpts,
   LoadReleaseResult,
   PrepareProverResult,
   ProofOutput,
   ProofRequest,
   Secret,
+  VerifyInput,
   VerifyOutput,
 } from './types';
 
 export * from './types';
-export { formatMerklePathForCircuit } from './merkle';
 
 export async function generateHash(messages: string[]): Promise<string> {
   return nativeGenerateHash(messages);
@@ -64,65 +62,16 @@ export async function generateLeafHash(
   return nativeGenerateLeafHash(config, iss, pkB64);
 }
 
-/**
- * Resolve the witness-generator paths for `prove()`/`prepareProver()`.
- *
- * - Both omitted → co-located default (`<manifestDir>/witness_gen.wasm` +
- *   `<manifestDir>/witness_gen.json`).
- * - Both provided → use them verbatim.
- * - Exactly one provided → throw, since a half-specified pair is always a bug.
- */
-export function resolveWitnessGenPaths(
-  manifestDir: string,
-  witnessGenPath?: string,
-  witnessGenSidecarPath?: string,
-): { wasmPath: string; sidecarPath: string } {
-  const hasWasm = witnessGenPath !== undefined;
-  const hasSidecar = witnessGenSidecarPath !== undefined;
-  if (hasWasm !== hasSidecar) {
-    throw new Error(
-      '[zkap-zkp] witnessGenPath and witnessGenSidecarPath must be provided together, or both omitted to use the co-located default.',
-    );
-  }
-  if (hasWasm && hasSidecar) {
-    return { wasmPath: witnessGenPath!, sidecarPath: witnessGenSidecarPath! };
-  }
-  return {
-    wasmPath: join(manifestDir, 'witness_gen.wasm'),
-    sidecarPath: join(manifestDir, 'witness_gen.json'),
-  };
-}
-
 export async function prepareProver(
   manifestDir: string,
-  witnessGenPath?: string,
-  witnessGenSidecarPath?: string,
+  witnessGenPath: string,
+  witnessGenSidecarPath: string,
 ): Promise<PrepareProverResult> {
-  const { wasmPath, sidecarPath } = resolveWitnessGenPaths(
-    manifestDir,
-    witnessGenPath,
-    witnessGenSidecarPath,
-  );
-  return nativePrepareProver(manifestDir, wasmPath, sidecarPath);
+  return nativePrepareProver(manifestDir, witnessGenPath, witnessGenSidecarPath);
 }
 
-export async function prove(
-  config: CircuitConfig,
-  request: ProofRequest,
-): Promise<ProofOutput> {
-  const { wasmPath, sidecarPath } = resolveWitnessGenPaths(
-    request.manifestDir,
-    request.witnessGenPath,
-    request.witnessGenSidecarPath,
-  );
-  return nativeProve(
-    config,
-    withFormattedMerklePaths({
-      ...request,
-      witnessGenPath: wasmPath,
-      witnessGenSidecarPath: sidecarPath,
-    }) as Parameters<typeof nativeProve>[1],
-  );
+export async function prove(request: ProofRequest): Promise<ProofOutput> {
+  return nativeProve(request);
 }
 
 export async function loadRelease(
@@ -142,7 +91,7 @@ export async function loadCircuitConfig(
 
 export async function verify(
   manifestDir: string,
-  proofOutput: ProofOutput,
+  proof: VerifyInput,
 ): Promise<VerifyOutput> {
-  return nativeVerify(manifestDir, proofOutput as JsProofOutput);
+  return nativeVerify(manifestDir, proof);
 }

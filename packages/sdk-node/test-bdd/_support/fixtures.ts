@@ -5,6 +5,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 export const HEX_RE = /^0x[0-9a-f]{64}$/i
 
@@ -61,6 +62,8 @@ export function placeholderRequest(cfg: CircuitParams, manifestDir: string) {
   const th = cfg.treeHeight
   return {
     manifestDir,
+    witnessGenPath: join(manifestDir, 'witness_gen.wasm'),
+    witnessGenSidecarPath: join(manifestDir, 'witness_gen.json'),
     random: ZERO_FE,
     hSignUserOp: ZERO_FE,
     anchor: Array.from({ length: anchorLen }, () => ZERO_FE),

@@ -25,7 +25,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -74,6 +74,23 @@ run(
   ],
   { cwd: crateDir },
 )
+
+// The XCFramework ships this C header (ios/include), which is committed;
+// regenerate it from the same library so it cannot drift from `prove`'s
+// signature again. CI diffs the committed copy against this output.
+const swiftDir = join(rootDir, 'target/swift-bindings')
+run(
+  'cargo',
+  [
+    'run', '-q', '-p', 'zkap-uniffi-bindings', '--bin', 'uniffi-bindgen', '--',
+    'generate', '--language', 'swift', '--no-format',
+    '--crate', CRATE,
+    '--out-dir', swiftDir,
+    dylibPath(),
+  ],
+  { cwd: rootDir },
+)
+copyFileSync(join(swiftDir, `${CRATE}FFI.h`), join(rnDir, `ios/include/${CRATE}FFI.h`))
 
 // Format if the tools are available. ubrn already attempts prettier/clang-format
 // and warns when missing; missing formatters are non-fatal (the bindings are

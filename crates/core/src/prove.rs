@@ -243,8 +243,6 @@ pub struct ArtifactLoadTiming {
     pub circuit_config_ms: f64,
     /// `Groth16Verifier.sol` hash check.
     pub evm_verifier_ms: f64,
-    /// Optional unverified `witness_gen.wasm` in the bundle directory.
-    pub witness_gen_wasm_ms: f64,
 }
 
 /// A loaded CRS bundle.
@@ -254,9 +252,6 @@ pub struct ArtifactSet {
     prepared_arcs: PreparedArcs<F>,
     /// `config.json` of the bundle.
     pub cfg: CircuitConfig,
-    /// `<dir>/witness_gen.wasm` bytes when present. Not a manifest artifact
-    /// and not hash-checked.
-    pub witness_gen_wasm: Option<Vec<u8>>,
 }
 
 impl ArtifactSet {
@@ -302,14 +297,6 @@ impl ArtifactSet {
             timing.evm_verifier_ms = elapsed_ms(start);
         }
 
-        let start = Instant::now();
-        let wg_path = dir.join("witness_gen.wasm");
-        let witness_gen_wasm = if wg_path.is_file() {
-            Some(std::fs::read(&wg_path).map_err(|e| io_err(&wg_path, e))?)
-        } else {
-            None
-        };
-        timing.witness_gen_wasm_ms = elapsed_ms(start);
         timing.total_ms = elapsed_ms(total_start);
 
         Ok((
@@ -318,7 +305,6 @@ impl ArtifactSet {
                 pvk,
                 prepared_arcs,
                 cfg,
-                witness_gen_wasm,
             },
             timing,
         ))
@@ -489,7 +475,6 @@ mod tests {
             pk,
             prepared_arcs: arcs.prepare(),
             cfg,
-            witness_gen_wasm: None,
         }
     }
 

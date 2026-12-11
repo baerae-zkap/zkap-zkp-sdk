@@ -134,9 +134,11 @@ is responsible for placing a validated bundle in app-accessible storage:
 ```typescript
 import { prove } from '@baerae/zkap-zkp-react-native';
 
-const result = await prove(config, {
+const result = await prove({
   ...request,
   manifest_dir: manifestDir,
+  witness_gen_path: witnessGenPath,
+  witness_gen_sidecar_path: witnessGenSidecarPath,
 });
 ```
 
@@ -156,8 +158,10 @@ release's `ar1cs_blake3`.
 ```typescript
 import { prove } from '@baerae/zkap-zkp-react-native';
 
-const result = await prove(config, {
+const result = await prove({
   manifest_dir: '/path/to/bundle',
+  witness_gen_path: '/path/to/witness_gen.wasm',
+  witness_gen_sidecar_path: '/path/to/witness_gen.json',
   credentials: [...],
   merkle_root: '...',
   anchor: anchor.evaluations,
