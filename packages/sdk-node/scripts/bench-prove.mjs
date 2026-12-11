@@ -11,7 +11,6 @@
  *
  * Output: a single line of JSON to stdout, with shape:
  *   {
- *     "backend": "wasm",
  *     "synthesizeMs": number,
  *     "proveMs": number,
  *     "totalMs": number,
@@ -50,14 +49,18 @@ const memBeforeProve = rssMb()
 console.error(`[bench] memBeforeProve  = ${memBeforeProve.toFixed(1)} MB`)
 
 const wallStart = performance.now()
-const out = bindings.prove(fixture.config, { ...fixture.request, manifestDir: fixture.manifestDir })
+const out = bindings.prove({
+  ...fixture.request,
+  manifestDir: fixture.manifestDir,
+  witnessGenPath: fixture.witnessGenPath,
+  witnessGenSidecarPath: fixture.witnessGenSidecarPath,
+})
 const wallEnd = performance.now()
 
 const memAfterProve = rssMb()
 console.error(`[bench] memAfterProve   = ${memAfterProve.toFixed(1)} MB`)
 
 const result = {
-  backend: out.timing.backend,
   synthesizeMs: Number(out.timing.synthesizeMs.toFixed(2)),
   proveMs: Number(out.timing.proveMs.toFixed(2)),
   totalMs: Number((wallEnd - wallStart).toFixed(2)),

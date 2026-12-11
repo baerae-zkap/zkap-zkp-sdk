@@ -101,10 +101,10 @@ function checkLocalCargoPatches() {
       head: gitHeadForPath(match[2]),
       releaseRev: extractOptional(
         new RegExp(`${escapeRegExp(match[1])}\\s*=\\s*\\{[^}]*\\brev\\s*=\\s*"([0-9a-f]{40})"`),
-        'Cargo.toml',
+        'crates/core/Cargo.toml',
       ),
     }))
-    .filter((patch) => patch.name === 'zkap-service' || patch.name === 'ark-ar1cs')
+    .filter((patch) => patch.name === 'ark-ar1cs')
 
   if (patches.length === 0) return
 
@@ -149,8 +149,6 @@ if (expectedVersion && version !== expectedVersion) {
 
 const sdkPkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp')
 const sdkNodePkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp-node')
-const sdkWasmPkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp-wasm')
-const sdkReactNativePkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp-react-native')
 const platformPackages = packages.filter((pkg) => pkg.name.startsWith('@baerae/zkap-zkp-node-'))
 const platformPackageNames = new Set(platformPackages.map((pkg) => pkg.name))
 const platformTargets = new Set([
@@ -162,7 +160,7 @@ const platformTargets = new Set([
   'aarch64-unknown-linux-musl',
 ])
 
-for (const depPkg of [sdkNodePkg, sdkWasmPkg, sdkReactNativePkg]) {
+for (const depPkg of [sdkNodePkg]) {
   const depVersion = sdkPkg.json.peerDependencies?.[depPkg.name]
   if (depVersion !== version) {
     console.error(

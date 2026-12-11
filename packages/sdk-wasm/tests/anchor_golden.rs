@@ -68,7 +68,8 @@ fn golden_derive_selector_matches_node() {
     let g = golden();
     for case in g["deriveCases"].as_array().expect("deriveCases array") {
         let name = case["name"].as_str().unwrap_or("?");
-        let mut evals = string_vec(&g["anchors"][case["anchor"].as_str().expect("anchor name")]["evaluations"]);
+        let named = &g["anchors"][case["anchor"].as_str().expect("anchor name")]["evaluations"];
+        let mut evals = string_vec(case.get("anchorEvaluations").unwrap_or(named));
         if let Some(n) = case.get("anchorSlice").and_then(Value::as_u64) {
             evals.truncate(n as usize);
         }

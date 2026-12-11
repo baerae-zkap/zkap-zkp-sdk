@@ -2,10 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
-use zkap_service::error::ApplicationError;
-use zkap_service::{
+use zkap_zkp_core::{
     generate_anchor as service_generate_anchor, generate_audience_hashes, generate_issuer_key_hash,
-    generate_poseidon_hash, AnchorSecret, AudienceHashRequest, CircuitConfig,
+    generate_poseidon_hash, AnchorSecret, ApplicationError, AudienceHashRequest, CircuitConfig,
     GenerateAnchorRequest, HashRequest, IssuerKeyHashRequest,
 };
 
@@ -20,28 +19,24 @@ fn coded_err(code: &str, message: &str) -> JsValue {
     err.into()
 }
 
-/// Map a zkap-service error to its `error.code` value.
+/// Map a core error to its `error.code` value.
 ///
 /// Mirrors `classify` in packages/sdk-node/src/lib.rs — keep the two in sync
 /// (locked by the shared golden tests in golden/anchor-vectors.json).
 fn error_code(e: &ApplicationError) -> &'static str {
     match e {
-        ApplicationError::AnchorDimensionMismatch { .. } => "DIMENSION_MISMATCH",
-        ApplicationError::InvalidFormat(m) if m.contains("No valid selector") => {
-            "NO_VALID_SELECTOR"
-        }
-        ApplicationError::InvalidFormat(m) if m.starts_with("Dimension mismatch") => {
-            "DIMENSION_MISMATCH"
-        }
+        ApplicationError::NoValidSelector => "NO_VALID_SELECTOR",
+        ApplicationError::AnchorDimensionMismatch { .. }
+        | ApplicationError::SelectorSecretCount { .. }
+        | ApplicationError::AnchorEvaluationCount { .. } => "DIMENSION_MISMATCH",
         ApplicationError::InvalidFormat(_)
+        | ApplicationError::InvalidCircuitConfig(_)
         | ApplicationError::InvalidFieldElement { .. }
         | ApplicationError::AudienceLimitExceeded { .. }
         | ApplicationError::InvalidClaimValue { .. }
         | ApplicationError::InvalidBase64(_)
         | ApplicationError::InvalidRsaModulus(_)
-        | ApplicationError::FieldParsingError(_)
-        | ApplicationError::TextEncodingError(_)
-        | ApplicationError::ParseError(_) => "INVALID_INPUT",
+        | ApplicationError::TextEncodingError(_) => "INVALID_INPUT",
         _ => "GenericFailure",
     }
 }
@@ -131,7 +126,10 @@ fn to_native_config(c: JsCircuitConfig) -> CircuitConfig {
 
 /// Compute a Poseidon hash of one or more field-element strings (hex or decimal).
 ///
-/// Returns the result as a 0x-prefixed hex string.
+/// Returns the result as a 0x-prefixed hex string. An empty list is an error.
+/// The hash does not bind the number of inputs: trailing zero elements are
+/// not distinguished (`["5"]` and `["5", "0"]` hash alike), so fix the count
+/// for each use and do not hash variable-length data with it.
 #[wasm_bindgen(js_name = generateHash)]
 pub fn generate_hash(messages: Vec<String>) -> Result<String, JsValue> {
     let response = generate_poseidon_hash(HashRequest {
@@ -202,21 +200,6 @@ pub fn derive_selector(
 
     let params = to_native_config(config);
 
-    // The rust core reports a wrong-length anchor as an exhausted selector
-    // search ("No valid selector found"), which would mis-classify the error
-    // — reject the dimension violation up front. Keep this message in sync
-    // with packages/sdk-node/src/lib.rs.
-    let expected_evals = (params.n - params.k + 1) as usize;
-    if anchor_evaluations.len() != expected_evals {
-        return Err(coded_err(
-            "DIMENSION_MISMATCH",
-            &format!(
-                "Dimension mismatch: anchor_evaluations length must be n - k + 1 = {expected_evals}, got {}",
-                anchor_evaluations.len()
-            ),
-        ));
-    }
-
     let native_secrets: Vec<AnchorSecret> = secrets
         .into_iter()
         .map(|s| AnchorSecret {
@@ -226,7 +209,7 @@ pub fn derive_selector(
         })
         .collect();
 
-    let selector = zkap_service::derive_selector(&params, &native_secrets, &anchor_evaluations)
+    let selector = zkap_zkp_core::derive_selector(&params, &native_secrets, &anchor_evaluations)
         .map_err(app_err)?;
 
     let selector: Vec<u32> = selector.into_iter().map(u32::from).collect();
@@ -285,46 +268,4 @@ pub fn generate_leaf_hash(config: JsValue, iss: String, pk_b64: String) -> Resul
     )
     .map_err(app_err)?;
     Ok(response.hash)
-}
-
-// ---------------------------------------------------------------------------
-// Unsupported proof functions — clear compile-time errors via type system
-// ---------------------------------------------------------------------------
-
-/// `groth16Setup` is not available in WebAssembly.
-///
-/// Use `@baerae/zkap-zkp-node` (Node.js) for trusted setup.
-#[wasm_bindgen(js_name = groth16Setup)]
-pub fn groth16_setup() -> Result<JsValue, JsValue> {
-    Err(coded_err(
-        "UNSUPPORTED_PLATFORM",
-        "[zkap/sdk-wasm] groth16Setup() is not supported in WebAssembly. \
-         Use @baerae/zkap-zkp-node (Node.js) for trusted setup.",
-    ))
-}
-
-/// `prove` is not available in WebAssembly.
-///
-/// Use `@baerae/zkap-zkp-node` for server-side proving, or
-/// `@baerae/zkap-zkp-react-native` for on-device proving.
-#[wasm_bindgen(js_name = prove)]
-pub fn prove() -> Result<JsValue, JsValue> {
-    Err(coded_err(
-        "UNSUPPORTED_PLATFORM",
-        "[zkap/sdk-wasm] prove() is not supported in WebAssembly. \
-         Use @baerae/zkap-zkp-node (Node.js) for server-side proving, \
-         or @baerae/zkap-zkp-react-native for on-device proving.",
-    ))
-}
-
-/// `verify` is not available in WebAssembly.
-///
-/// Use `@baerae/zkap-zkp-node` for server-side verification.
-#[wasm_bindgen(js_name = verify)]
-pub fn verify() -> Result<JsValue, JsValue> {
-    Err(coded_err(
-        "UNSUPPORTED_PLATFORM",
-        "[zkap/sdk-wasm] verify() is not supported in WebAssembly. \
-         Use @baerae/zkap-zkp-node (Node.js) for server-side verification.",
-    ))
 }

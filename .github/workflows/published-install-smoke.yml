@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Published npm version to verify (for example 0.1.0 or latest)
+        description: Published BLS12-381 npm version to verify (after 0.1.14, or latest). 0.1.14 and earlier are BN254 builds and are refused.
         required: true
         default: latest
         type: string
@@ -34,6 +34,13 @@ jobs:
           else
             SPEC="@baerae/zkap-zkp-node@$VERSION"
           fi
+          RESOLVED="$(npm view "$SPEC" version)"
+          case "$RESOLVED" in
+            0.0.*|0.1.[0-9]|0.1.1[0-4])
+              echo "::error::$SPEC is $RESOLVED, a BN254 release; this workflow checks BLS12-381 releases (after 0.1.14) only"
+              exit 1
+              ;;
+          esac
           echo "value=$SPEC" >> "$GITHUB_OUTPUT"
 
       - name: Install and run smoke test
@@ -47,8 +54,8 @@ jobs:
           const { generateHash } = require('@baerae/zkap-zkp-node')
           ;(async () => {
             const result = await generateHash(['1'])
-            if (!/^0x[0-9a-f]{64}$/i.test(result)) {
-              throw new Error(`unexpected hash output: ${result}`)
+            if (result !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') {
+              throw new Error(`generateHash(['1']) = ${result}, not the BLS12-381 hash`)
             }
             console.log(`macOS smoke OK: ${result}`)
           })().catch((error) => {
@@ -67,8 +74,8 @@ jobs:
           node - <<'EOF'
           const { generateHash } = require('@baerae/zkap-zkp-node')
           const result = generateHash(['1'])
-          if (!/^0x[0-9a-f]{64}$/i.test(result)) {
-            throw new Error(`unexpected hash output: ${result}`)
+          if (result !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') {
+            throw new Error(`generateHash(['1']) = ${result}, not the BLS12-381 hash`)
           }
           console.log(`macOS sync API smoke OK: ${result}`)
           EOF
@@ -90,6 +97,13 @@ jobs:
           else
             SPEC="@baerae/zkap-zkp-node@$VERSION"
           fi
+          RESOLVED="$(npm view "$SPEC" version)"
+          case "$RESOLVED" in
+            0.0.*|0.1.[0-9]|0.1.1[0-4])
+              echo "::error::$SPEC is $RESOLVED, a BN254 release; this workflow checks BLS12-381 releases (after 0.1.14) only"
+              exit 1
+              ;;
+          esac
           echo "value=$SPEC" >> "$GITHUB_OUTPUT"
 
       - name: Install and run smoke test
@@ -103,8 +117,8 @@ jobs:
           const { generateHash } = require('@baerae/zkap-zkp-node')
           ;(async () => {
             const result = await generateHash(['1'])
-            if (!/^0x[0-9a-f]{64}$/i.test(result)) {
-              throw new Error(`unexpected hash output: ${result}`)
+            if (result !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') {
+              throw new Error(`generateHash(['1']) = ${result}, not the BLS12-381 hash`)
             }
             console.log(`linux-musl smoke OK: ${result}`)
           })().catch((error) => {

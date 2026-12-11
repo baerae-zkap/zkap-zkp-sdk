@@ -1,21 +1,22 @@
 /**
  * NAPI-level tests for the `loadRelease(opts)` surface.
  *
- * `loadRelease` ingests zkap-circuit's flat prefixed release bundle
+ * `loadRelease` ingests the circuit release bundle's flat prefixed layout
  * (e.g. `1-of-1-pk.bin`, `1-of-1-manifest.json`, …) and produces a
- * SHA-verified unprefixed staged directory under `os.tmpdir()` that
- * is compatible with `prove(config, { manifestDir, … })`.
+ * SHA-verified unprefixed staged directory under `<tmpdir>/zkap-release-<uid>` that
+ * is compatible with `prove({ manifestDir, … })`.
  *
- * AC5 scenarios (a)-(i):
+ * Scenarios (a)-(l):
  *   (a) 1-of-1 success: CRS-only staged set + manifestJson parse + releaseSha shape
- *   (b) 3-of-3 success: same shape assertions
+ *   (b) 3-of-6 success: same shape assertions
  *   (c) missing releaseDir: throws with `loadRelease:` prefix
  *   (d) missing prefix file: deletes `1-of-1-pk.bin`, expects MissingArtifact
  *   (e) SHA mismatch: mutates one byte, expects IntegrityFailure with expected/got
  *   (f) malformed manifest: writes invalid JSON, expects MalformedManifest|parse
- *   (g) unknown shape: '2-of-2' → UnknownShape
+ *   (g) shape with no bundle in the release dir: '2-of-2' → loadRelease error
  *   (h) idempotent: two sequential calls; warm-cache call < 2000ms
  *   (i) concurrent: 4 parallel calls return same stagedDir; final dir uncorrupted
+ *   (j)-(l) pinned: `expected` stages the witness generator; a digest mismatch is RELEASE_PIN_MISMATCH
  *
  * Run after building the native binary:
  *   npm run build && npm test
@@ -24,6 +25,8 @@
 import test from 'ava'
 import { execSync } from 'node:child_process'
 import {
+  constants,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -51,11 +54,14 @@ if (binaryMissing) {
 
 const bindings = binaryMissing ? null : await import(INDEX_JS)
 const loadRelease = bindings?.loadRelease
+const prepareProver = bindings?.prepareProver
 
 // ---------------------------------------------------------------------------
 // Locate the release directory
 // ---------------------------------------------------------------------------
-const DEFAULT_RELEASE_DIR = '/Users/leejw/01_baerae/zkap-circuit/dist/local-release/release'
+// Point ZKAP_RELEASE_DIR at a flat prefixed release bundle. Without it the
+// placeholder below does not exist and every test in this file is skipped.
+const DEFAULT_RELEASE_DIR = resolve(PACKAGE_ROOT, '../../.release-bundle')
 const RELEASE_DIR = process.env['ZKAP_RELEASE_DIR'] ?? DEFAULT_RELEASE_DIR
 
 const releaseDirMissing =
@@ -70,6 +76,18 @@ if (releaseDirMissing && !binaryMissing) {
 }
 
 const itLR = binaryMissing || releaseDirMissing ? test.skip : test
+
+const witnessGenMissing =
+  !existsSync(join(RELEASE_DIR, 'witness_gen.json')) ||
+  !existsSync(join(RELEASE_DIR, 'witness_gen.wasm'))
+
+if (witnessGenMissing && !binaryMissing && !releaseDirMissing) {
+  console.warn(
+    `[loadRelease.spec.ts] witness_gen.{json,wasm} not found in ${RELEASE_DIR}; pinning tests (j)-(l) skipped.`,
+  )
+}
+
+const itPinned = binaryMissing || releaseDirMissing || witnessGenMissing ? test.skip : test
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -96,15 +114,16 @@ function sha256File(path: string): string {
 
 /**
  * Copy the release directory to a fresh tmpdir so we can mutate it
- * without polluting the real release bundle. Uses `cp -R` (portable on
- * macOS + Linux) which is fast for our ~700MB pk.bin via APFS clone on
- * macOS and copy-on-write on modern Linux file systems.
+ * without polluting the real release bundle.
  */
 function copyReleaseDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'zkap-release-copy-'))
-  execSync(`cp -R "${RELEASE_DIR}/." "${dir}/"`, { stdio: 'ignore' })
+  cpSync(RELEASE_DIR, dir, { recursive: true, mode: constants.COPYFILE_FICLONE })
   return dir
 }
+
+const STAGING_ROOT =
+  process.platform === 'win32' ? tmpdir() : join(tmpdir(), `zkap-release-${process.getuid!()}`)
 
 // Track staged tmpdirs for cleanup (best-effort).
 const stagedTmpdirsToCleanup: string[] = []
@@ -120,7 +139,7 @@ test.after.always(() => {
 })
 
 /**
- * Purge any warm cache entries under os.tmpdir() for the given shape.
+ * Purge any warm cache entries under STAGING_ROOT for the given shape.
  *
  * loadRelease's cache key is derived from `<shape>-SHA256SUMS` content,
  * which mutation tests below do NOT touch (they only mutate artifact
@@ -133,7 +152,7 @@ test.after.always(() => {
  * source files and triggers the intended error.
  */
 function purgeWarmCacheForShape(shape: string): void {
-  const tmpRoot = tmpdir()
+  const tmpRoot = STAGING_ROOT
   let entries: string[] = []
   try {
     entries = readdirSync(tmpRoot)
@@ -186,10 +205,12 @@ function rewriteSumsEntry(
 function loadFixtureRelease(opts: {
   releaseDir?: string
   shape: string
+  expected?: { sums: string; witnessGenJson: string }
 }) {
   return loadRelease({
     releaseDir: opts.releaseDir ?? RELEASE_DIR,
     shape: opts.shape,
+    expected: opts.expected,
   })
 }
 
@@ -205,26 +226,26 @@ itLR('(a) loadRelease({shape: "1-of-1"}) returns staged CRS-only bundle', (t) =>
   t.regex(result.releaseSha, /^[0-9a-f]{16}$/)
 
   const actualFiles = readdirSync(result.stagedDir)
-    .filter((f) => !f.endsWith('.lock'))
+    .filter((f) => !f.endsWith('.lock') && !f.startsWith('witness_gen.'))
     .sort()
   t.deepEqual(actualFiles, EXPECTED_STAGED_FILES)
 
   const manifest = JSON.parse(result.manifestJson) as Record<string, unknown>
   t.is(manifest['manifest_version'], '1')
-  t.is(manifest['curve'], 'bn254')
+  t.is(manifest['curve'], 'bls12-381')
 })
 
 // ---------------------------------------------------------------------------
-// (b) 3-of-3 success
+// (b) 3-of-6 success
 // ---------------------------------------------------------------------------
-itLR('(b) loadRelease({shape: "3-of-3"}) returns staged CRS-only bundle', (t) => {
-  const result = loadFixtureRelease({ shape: '3-of-3' })
+itLR('(b) loadRelease({shape: "3-of-6"}) returns staged CRS-only bundle', (t) => {
+  const result = loadFixtureRelease({ shape: '3-of-6' })
 
-  t.is(result.shape, '3-of-3')
+  t.is(result.shape, '3-of-6')
   t.regex(result.releaseSha, /^[0-9a-f]{16}$/)
 
   const actualFiles = readdirSync(result.stagedDir)
-    .filter((f) => !f.endsWith('.lock'))
+    .filter((f) => !f.endsWith('.lock') && !f.startsWith('witness_gen.'))
     .sort()
   t.deepEqual(actualFiles, EXPECTED_STAGED_FILES)
 
@@ -233,18 +254,18 @@ itLR('(b) loadRelease({shape: "3-of-3"}) returns staged CRS-only bundle', (t) =>
 })
 
 itLR('(b2) loadRelease repairs an incomplete warm-cache directory', (t) => {
-  const shape = '3-of-3'
+  const shape = '3-of-6'
   purgeWarmCacheForShape(shape)
 
   const releaseSha = releaseShaForShape(shape)
-  const stagedDir = join(tmpdir(), `zkap-release-${releaseSha}-${shape}`)
-  mkdirSync(stagedDir, { recursive: true })
+  const stagedDir = join(STAGING_ROOT, `zkap-release-${releaseSha}-${shape}`)
+  mkdirSync(stagedDir, { recursive: true, mode: 0o700 })
 
   const result = loadFixtureRelease({ shape })
   t.is(result.stagedDir, stagedDir)
 
   const actualFiles = readdirSync(result.stagedDir)
-    .filter((f) => !f.endsWith('.lock'))
+    .filter((f) => !f.endsWith('.lock') && !f.startsWith('witness_gen.'))
     .sort()
   t.deepEqual(actualFiles, EXPECTED_STAGED_FILES)
 })
@@ -350,7 +371,7 @@ itLR('(f2) loadRelease succeeds for a CRS-only manifest (no witness_gen entry)',
   t.true(existsSync(result.stagedDir), 'a staged directory must be produced')
 
   // The staged dir is CRS-only and must NOT contain witness_gen.wasm.
-  const stagedFiles = readdirSync(result.stagedDir).filter((f) => !f.endsWith('.lock'))
+  const stagedFiles = readdirSync(result.stagedDir).filter((f) => !f.endsWith('.lock') && !f.startsWith('witness_gen.'))
   t.false(
     stagedFiles.includes('witness_gen.wasm'),
     'staged dir must not contain witness_gen.wasm',
@@ -358,9 +379,9 @@ itLR('(f2) loadRelease succeeds for a CRS-only manifest (no witness_gen entry)',
 })
 
 // ---------------------------------------------------------------------------
-// (g) unknown shape
+// (g) shape with no bundle in the release dir
 // ---------------------------------------------------------------------------
-itLR('(g) loadRelease throws UnknownShape on invalid shape', (t) => {
+itLR('(g) loadRelease throws when the release dir has no such shape', (t) => {
   const err = t.throws(
     () => loadRelease({ releaseDir: RELEASE_DIR, shape: '2-of-2' }),
     { instanceOf: Error },
@@ -417,3 +438,34 @@ itLR('(i) loadRelease concurrent calls converge on same stagedDir', async (t) =>
   const actualPkSha = sha256File(join(warm.stagedDir, 'pk.bin'))
   t.is(actualPkSha, manifest.artifacts.pk.sha256)
 })
+
+function pinsFor(shape: string) {
+  return {
+    sums: sha256File(join(RELEASE_DIR, `${shape}-SHA256SUMS`)),
+    witnessGenJson: sha256File(join(RELEASE_DIR, 'witness_gen.json')),
+  }
+}
+
+itPinned('(j) a pinned loadRelease stages the witness generator inside the bundle', (t) => {
+  const expected = pinsFor('1-of-1')
+  const result = loadFixtureRelease({ shape: '1-of-1', expected })
+  t.true(result.witnessGenPath.startsWith(result.stagedDir))
+  t.is(sha256File(result.witnessGenSidecarPath), expected.witnessGenJson)
+  t.is(sha256File(result.witnessGenPath), sha256File(join(RELEASE_DIR, 'witness_gen.wasm')))
+  t.notThrows(() => prepareProver(result.stagedDir, result.witnessGenPath, result.witnessGenSidecarPath))
+})
+
+itPinned('(k) a SHA256SUMS that does not match its pin is RELEASE_PIN_MISMATCH', (t) => {
+  const expected = { ...pinsFor('1-of-1'), sums: '0'.repeat(64) }
+  t.throws(() => loadRelease({ releaseDir: RELEASE_DIR, shape: '1-of-1', expected }), {
+    code: 'RELEASE_PIN_MISMATCH',
+  })
+})
+
+itPinned('(l) a witness_gen.json that does not match its pin is RELEASE_PIN_MISMATCH', (t) => {
+  const expected = { ...pinsFor('1-of-1'), witnessGenJson: '0'.repeat(64) }
+  t.throws(() => loadRelease({ releaseDir: RELEASE_DIR, shape: '1-of-1', expected }), {
+    code: 'RELEASE_PIN_MISMATCH',
+  })
+})
+

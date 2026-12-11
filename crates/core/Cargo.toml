@@ -1,0 +1,43 @@
+[package]
+name = "zkap-zkp-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Host-side ZKAP hashing, anchor, and Groth16 prove/verify over release artifacts."
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+ark-bls12-381 = "0.6"
+ark-crypto-primitives = { version = "0.6", features = ["crh"] }
+ark-ff = "0.6"
+base64 = "0.22"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+
+# `prove`: artifact loading and native Groth16 (rayon-parallel). Off for the
+# wasm32 build, which only hashes.
+ark-ar1cs = { git = "https://github.com/baerae-zkap/ark-ar1cs", rev = "ae071aeb704c58721ee00bf3f8b1b15896bae8af", optional = true }
+ark-groth16 = { version = "0.6", optional = true }
+ark-serialize = { version = "0.6", optional = true }
+rand = { version = "0.8", optional = true }
+rayon = { workspace = true, optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+
+[features]
+prove = [
+    "dep:ark-ar1cs",
+    "dep:ark-groth16",
+    "dep:ark-serialize",
+    "dep:rand",
+    "dep:rayon",
+    "dep:serde_json",
+    "dep:sha2",
+]
+
+[dev-dependencies]
+ark-relations = "0.6"
+serde_json = "1"

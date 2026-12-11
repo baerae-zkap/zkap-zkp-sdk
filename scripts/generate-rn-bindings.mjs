@@ -8,8 +8,8 @@
  * .gitignore): they are regenerated from the Rust crate here, at `prepack` time
  * for every publish, so they can never drift from the native interface.
  *
- * They drifted once while committed: the Rust `prove` interface changed (P2
- * zkap-service façade) but the committed bindings were never regenerated, so the
+ * They drifted once while committed: the Rust `prove` interface changed but the
+ * committed bindings were never regenerated, so the
  * published 0.1.6 TS expected checksum 35511 while the shipped xcframework
  * returned 59563 — breaking every on-device `prove()` with an "incompatible
  * Uniffi versions" error.
@@ -25,7 +25,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -74,6 +74,24 @@ run(
   ],
   { cwd: crateDir },
 )
+
+function writeXcframeworkFfiHeader() {
+  const swiftDir = join(rootDir, 'target/swift-bindings')
+  run(
+    'cargo',
+    [
+      'run', '-q', '-p', 'zkap-uniffi-bindings', '--bin', 'uniffi-bindgen', '--',
+      'generate', '--language', 'swift', '--no-format',
+      '--crate', CRATE,
+      '--out-dir', swiftDir,
+      dylibPath(),
+    ],
+    { cwd: rootDir },
+  )
+  copyFileSync(join(swiftDir, `${CRATE}FFI.h`), join(rnDir, `ios/include/${CRATE}FFI.h`))
+}
+
+writeXcframeworkFfiHeader()
 
 // Format if the tools are available. ubrn already attempts prettier/clang-format
 // and warns when missing; missing formatters are non-fatal (the bindings are

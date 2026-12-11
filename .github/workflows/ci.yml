@@ -16,6 +16,17 @@ jobs:
         run: cargo check --workspace
       - name: cargo clippy
         run: cargo clippy --workspace -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace
+      - name: iOS FFI header matches the UniFFI library
+        run: |
+          cargo build -p zkap-uniffi-bindings
+          cargo run -q -p zkap-uniffi-bindings --bin uniffi-bindgen -- generate \
+            --language swift --no-format --crate zkap_uniffi_bindings \
+            --out-dir target/swift-bindings target/debug/libzkap_uniffi_bindings.so
+          diff -u packages/sdk-react-native/ios/include/zkap_uniffi_bindingsFFI.h \
+            target/swift-bindings/zkap_uniffi_bindingsFFI.h \
+            || { echo "::error::stale iOS FFI header; run node scripts/generate-rn-bindings.mjs"; exit 1; }
 
   lockfile:
     runs-on: ubuntu-latest
@@ -28,3 +39,19 @@ jobs:
       # npm ci from the committed lock; catches a stale/unusable lock before release.
       - name: Validate package-lock.json (npm ci)
         run: npm ci --ignore-scripts
+
+  wasm-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: wasm-pack test
+        run: wasm-pack test --node packages/sdk-wasm

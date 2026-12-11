@@ -44,7 +44,7 @@ for (const [name, anchor] of Object.entries(golden.anchors)) {
 
 for (const c of golden.deriveCases) {
   it(`deriveSelector: ${c.name}`, (t) => {
-    const evals = golden.anchors[c.anchor].evaluations
+    const evals = c.anchorEvaluations ?? golden.anchors[c.anchor].evaluations
     const anchorEvaluations = c.anchorSlice ? evals.slice(0, c.anchorSlice) : evals
     if (c.expect.selector) {
       t.deepEqual(deriveSelector(golden.config3of6, c.secrets, anchorEvaluations), c.expect.selector)

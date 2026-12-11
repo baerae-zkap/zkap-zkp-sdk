@@ -1,62 +1,42 @@
 # API Reference
 
-Public API for the `@baerae/zkap-zkp` compatibility facade. Install it with the
-matching runtime package for your environment:
+The SDK ships one package per runtime, plus a Node.js facade:
 
 ```bash
-# Node.js
+# Node.js: the facade (`/node` is Promise-based, `/node-sync` synchronous) over the native binding
 npm install @baerae/zkap-zkp @baerae/zkap-zkp-node
 
 # Browser/WebAssembly
-npm install @baerae/zkap-zkp @baerae/zkap-zkp-wasm
+npm install @baerae/zkap-zkp-wasm
 
 # React Native
-npx expo install @baerae/zkap-zkp @baerae/zkap-zkp-react-native
+npx expo install @baerae/zkap-zkp-react-native
 ```
 
-Do not install `@baerae/zkap-zkp` by itself unless another dependency already
-provides the matching runtime package. The facade declares runtime packages as
-optional peers so it does not force every environment to install Node,
-WebAssembly, and React Native bindings.
-
-The direct runtime packages keep their runtime-native API shapes. The facade
-normalizes those APIs to Promise-based functions, camelCase config, and shared
-helpers such as `downloadRelease()`.
+`@baerae/zkap-zkp` has only the `/node` and `/node-sync` entry points. Browser
+and React Native code imports its runtime package directly.
 
 ## Platform Support
 
-### Core API
-
-Functions actively used in production integrations.
-
 | Function | Node.js | WASM | React Native | Notes |
 |----------|---------|------|--------------|-------|
-| `generateHash` | async | async | async | Poseidon hash |
-| `generateAudHash` | async | async | async | Audience hash |
-| `generateAnchor` | async | async | async | Threshold anchor |
-| `prove` | async | -- | async | Requires manifest-backed CRS/proving bundle |
-| `downloadRelease` | async | -- | async | Downloads/stages a flat release bundle; progress + `AbortSignal` |
-| `getCachedReleaseInfo` | async | -- | async | Read-only, offline check of a staged release |
-| `loadCircuitConfig` | async | -- | async | Reads release `config.json` as camelCase config |
+| `generateHash` | yes | yes | yes | Poseidon hash |
+| `generateAudHash` | yes | yes | yes | Audience hash |
+| `generateAnchor` | yes | yes | yes | Threshold anchor |
+| `deriveSelector` | yes | yes | yes | Anchor slot selector |
+| `generateLeafHash` | yes | yes | yes | Merkle leaf hash |
+| `loadRelease` | yes | -- | -- | Stages a flat release bundle |
+| `loadCircuitConfig` | yes | -- | -- | Reads release `config.json` as camelCase config |
+| `prove` | yes | -- | yes | Requires a staged release bundle |
+| `verify` | yes | -- | -- | Groth16 verify against the bundle's `pvk.bin` |
 
-### Utility API
-
-Available for custom integrations. Not used in current production deployments.
-
-| Function | Node.js | WASM | React Native | Notes |
-|----------|---------|------|--------------|-------|
-| `generateLeafHash` | async | async | async | Merkle leaf hash |
-| `normalizeCircuitConfig` | sync | sync | sync | Converts snake_case or camelCase config to facade camelCase |
-
-> Trusted setup is not included in the public facade. `verify` is available in Node.js and throws `UnsupportedPlatformError` in WASM and React Native.
-
-> WASM cannot run `prove` due to memory constraints. Calling it throws an error with a message directing you to Node.js or React Native.
+> WASM cannot run `prove` due to memory constraints. Use Node.js (server-side) or React Native (on-device).
 
 ## Naming Conventions
 
-The compatibility facade uses **camelCase** config fields in every runtime.
-The direct React Native runtime package keeps its historical snake_case input
-shape.
+Node.js and WASM take **camelCase** config fields and return camelCase
+results. The React Native package keeps its historical snake_case config and
+result shape (`aud_hashes`, `h_aud_list`, `shared_inputs`, ...).
 
 | Node.js / WASM | React Native |
 |-----------------|--------------|
@@ -68,9 +48,10 @@ shape.
 
 All other field names (`n`, `k`, `claims`) are identical across platforms.
 
-The release bundle's `config.json` is produced by zkap-circuit with snake_case
-fields. Use `loadCircuitConfig(manifestDir)` after `downloadRelease()` or
-`loadRelease()` instead of duplicating config constants in application code.
+The `config.json` that ships in the circuit release bundle uses snake_case
+fields. On Node.js, use `loadCircuitConfig(manifestDir)` from
+`@baerae/zkap-zkp/node` after `loadRelease()`
+instead of duplicating config constants in application code.
 
 ---
 
@@ -78,7 +59,7 @@ fields. Use `loadCircuitConfig(manifestDir)` after `downloadRelease()` or
 
 Circuit parameters required by most functions. The config must match the configuration used during trusted setup (CRS generation).
 
-### Public facade
+### Node.js and WASM
 
 ```typescript
 interface JsCircuitConfig {
@@ -98,7 +79,7 @@ interface JsCircuitConfig {
 }
 ```
 
-### Direct React Native package
+### React Native
 
 ```typescript
 interface CircuitConfig {
@@ -145,9 +126,14 @@ const config = {
 
 Compute a Poseidon hash of one or more field-element strings.
 
-**Input:** Array of hex (`0x...`) or decimal strings.
+**Input:** Array of hex (`0x...`) or decimal strings. An empty array throws.
 
 **Output:** `0x`-prefixed hex string.
+
+> The hash does not bind the number of inputs: trailing zero elements are not
+> distinguished, so `generateHash(['5'])` equals `generateHash(['5', '0'])`.
+> Fix the number of inputs for each use and do not hash variable-length data
+> with it.
 
 ### Node.js
 
@@ -155,22 +141,22 @@ Compute a Poseidon hash of one or more field-element strings.
 import { generateHash } from '@baerae/zkap-zkp/node';
 
 const hash = await generateHash(['0x1', '0x2', '0x3']);
-// => '0x2b7e15...'
+// => '0x69067fa7b980b2339b080ff53d2df588f3f0b3ecc0e6c091cc96c3d7648616f4'
 ```
 
 ### WASM
 
 ```typescript
-import { initZkap, generateHash } from '@baerae/zkap-zkp/wasm';
+import initZkap, { generateHash } from '@baerae/zkap-zkp-wasm';
 
 await initZkap();
-const hash = await generateHash(['0x1', '0x2', '0x3']);
+const hash = generateHash(['0x1', '0x2', '0x3']);
 ```
 
 ### React Native
 
 ```typescript
-import { generateHash } from '@baerae/zkap-zkp/react-native';
+import { generateHash } from '@baerae/zkap-zkp-react-native';
 
 const hash = await generateHash(['0x1', '0x2', '0x3']);
 ```
@@ -190,6 +176,8 @@ Compute per-audience Poseidon hashes and a combined audience-list hash. Used to 
 | `audHashes` | `string[]` | Per-slot hash (including padding slots, total = `numAudienceLimit`) |
 | `hAudList` | `string` | Combined audience-list hash (`0x`-prefixed hex) |
 
+React Native returns the same fields as `aud_hashes` and `h_aud_list`.
+
 ### Node.js
 
 ```typescript
@@ -203,27 +191,25 @@ console.log(result.audHashes);   // ['0x...', '0x...', ...]
 ### WASM
 
 ```typescript
-import { initZkap, generateAudHash } from '@baerae/zkap-zkp/wasm';
+import initZkap, { generateAudHash } from '@baerae/zkap-zkp-wasm';
 
 await initZkap();
-const result = await generateAudHash(config, ['client-a', 'client-b']);
+const result = generateAudHash(config, ['client-a', 'client-b']);
 ```
 
 ### React Native
 
 ```typescript
-import { generateAudHash } from '@baerae/zkap-zkp/react-native';
+import { generateAudHash } from '@baerae/zkap-zkp-react-native';
 
 const result = await generateAudHash(config, ['client-a', 'client-b']);
-console.log(result.hAudList);    // '0x...'
-console.log(result.audHashes);   // ['0x...', '0x...', ...]
+console.log(result.h_aud_list);  // '0x...'
+console.log(result.aud_hashes);  // ['0x...', '0x...', ...]
 ```
 
 ---
 
-## generateLeafHash (Utility)
-
-> **Utility API** -- available for custom integrations. Not used in current production deployments.
+## generateLeafHash
 
 Compute the Merkle leaf hash for an issuer + RSA public-key modulus. Used to build the issuer Merkle tree.
 
@@ -242,16 +228,16 @@ const leaf = await generateLeafHash(config, 'https://accounts.google.com', pkMod
 ### WASM
 
 ```typescript
-import { initZkap, generateLeafHash } from '@baerae/zkap-zkp/wasm';
+import initZkap, { generateLeafHash } from '@baerae/zkap-zkp-wasm';
 
 await initZkap();
-const leaf = await generateLeafHash(config, 'https://accounts.google.com', pkModulusB64);
+const leaf = generateLeafHash(config, 'https://accounts.google.com', pkModulusB64);
 ```
 
 ### React Native
 
 ```typescript
-import { generateLeafHash } from '@baerae/zkap-zkp/react-native';
+import { generateLeafHash } from '@baerae/zkap-zkp-react-native';
 
 const leaf = await generateLeafHash(config, 'https://accounts.google.com', pkModulusB64);
 ```
@@ -298,236 +284,87 @@ console.log(anchor.evaluations); // ['0x...', '0x...', ...]
 ### WASM
 
 ```typescript
-import { initZkap, generateAnchor } from '@baerae/zkap-zkp/wasm';
+import initZkap, { generateAnchor } from '@baerae/zkap-zkp-wasm';
 
 await initZkap();
-const anchor = await generateAnchor(config, secrets);
+const anchor = generateAnchor(config, secrets);
 ```
 
 ### React Native
 
 ```typescript
-import { generateAnchor } from '@baerae/zkap-zkp/react-native';
+import { generateAnchor } from '@baerae/zkap-zkp-react-native';
 
 const anchor = await generateAnchor(config, secrets);
 ```
 
 ---
 
-## downloadRelease
+## loadRelease
 
-Download a zkap-circuit flat release bundle and stage it as a local
-manifest-backed directory. Available in Node.js and React Native. Not available
-in browser/WASM because browsers cannot expose a native filesystem path to
-`prove()`.
-
-### Remote Layout
+Stage the circuit release bundle's flat prefixed layout as a local
+manifest-backed directory. Node.js only.
 
 ```text
-<baseUrl>/
-  3-of-3-manifest.json
-  3-of-3-circuit.ar1cs
-  3-of-3-pk.bin
-  3-of-3-vk.bin
-  3-of-3-pvk.bin
-  3-of-3-Groth16Verifier.sol
-  3-of-3-config.json
-  3-of-3-SHA256SUMS
-  witness_gen.wasm
+<releaseDir>/
+  3-of-6-manifest.json
+  3-of-6-circuit.ar1cs
+  3-of-6-pk.bin
+  3-of-6-vk.bin
+  3-of-6-pvk.bin
+  3-of-6-Groth16Verifier.sol
+  3-of-6-config.json
+  3-of-6-SHA256SUMS
 ```
 
-### Input
+Every artifact is SHA256-checked against `<shape>-SHA256SUMS` before staging.
+On unix the bundle is staged under `<os.tmpdir()>/zkap-release-<uid>/`, a
+directory only the current user may open.
 
-```typescript
-interface DownloadReleaseOpts {
-  baseUrl: string;
-  shape: '1-of-1' | '3-of-3' | string;
-  cacheDir?: string;
-  expectedReleaseSha?: string;
-  force?: boolean;
-  fetch?: typeof fetch;
-  onProgress?: (progress: DownloadReleaseProgress) => void;
-  signal?: AbortSignal; // cancel an in-flight download; partial files are removed
-}
-```
-
-`expectedReleaseSha` is optional but recommended in production. It pins the
-first 16 hex chars of SHA256 of `<shape>-SHA256SUMS`.
-Custom shape strings may contain only letters, numbers, dots, underscores, and
-hyphens.
-
-Passing an `AbortSignal` lets you cancel a large download (for example when the
-user leaves the screen). On abort the promise rejects with an `AbortError`, the
-staging temp directory is removed, and any already-completed staged release is
-left intact.
-
-### Progress
-
-`onProgress` receives a `DownloadReleaseProgress` for each metadata, per-artifact,
-staging, and completion step.
-
-```typescript
-interface DownloadReleaseProgress {
-  phase: 'metadata' | 'artifact' | 'stage' | 'done';
-  artifact?: string;
-  // Per-artifact progress.
-  artifactLoadedBytes?: number;
-  artifactTotalBytes?: number;
-  // Whole-release progress (preferred for a single download bar).
-  releaseLoadedBytes?: number;
-  releaseTotalBytes?: number;
-  percent?: number; // [0, 1], present only when releaseTotalBytes is known
-  completedArtifacts?: number;
-  totalArtifacts?: number;
-  // Deprecated: artifact-scoped aliases of artifactLoadedBytes/artifactTotalBytes.
-  loadedBytes?: number;
-  totalBytes?: number;
-}
-```
-
-> **Do not show `loadedBytes`/`totalBytes` as overall download progress.** They
-> are per-artifact and reset on every file, so a UI built on them appears to
-> finish and restart for each artifact. For a single overall bar use
-> `percent`, or `releaseLoadedBytes / releaseTotalBytes`. The deprecated
-> `loadedBytes`/`totalBytes` remain only for backwards compatibility and mirror
-> `artifactLoadedBytes`/`artifactTotalBytes`.
-
-`releaseTotalBytes` is the sum of the manifest artifact sizes (excluding the tiny
-`manifest.json`), so it is known from the first artifact onward and is suitable
-for a "downloading ~N MB" prompt. React Native emits progress in real time as
-each artifact streams (via `expo-file-system`'s resumable downloader), not just
-once per file.
-
-### Integrity
-
-| Step | Node.js | React Native |
-|------|---------|--------------|
-| `<shape>-SHA256SUMS` pin | `expectedReleaseSha` (optional) | `expectedReleaseSha` (optional) |
-| `manifest.json` / `config.json` | SHA256 verified | SHA256 verified |
-| Large artifacts (`pk.bin`, `circuit.ar1cs`, ...) | content SHA256 streamed and verified before staging | size checked against the manifest during download |
-| Before `prove()` | n/a | native `ArtifactSet`/witness path re-applies the manifest SHA256 gate |
-
-React Native does not stream the multi-hundred-MB artifacts through a JavaScript
-SHA256 hash; doing so on-device is prohibitively slow and memory-heavy. Content
-integrity for those artifacts is enforced natively just before proving, so a
-corrupted `pk.bin` fails at `prove()` rather than at download time.
-
-### Output
-
-Same shape as `loadRelease()`:
+To pin the release, pass `expected` with the lowercase sha256 hex of
+`<releaseDir>/<shape>-SHA256SUMS` and of `<releaseDir>/witness_gen.json`.
+Place `witness_gen.wasm` and `witness_gen.json` in `releaseDir` as well.
+`loadRelease` then checks both files in the read it uses, stages
+`witness_gen.{wasm,json}` (the wasm checked against the sidecar's sha256, the
+sidecar against the bundle's `ar1cs_blake3`) and returns their paths. Pass
+`witnessGenPath` and `witnessGenSidecarPath` from the result to `prove()` and
+`prepareProver()`; do not build them from `stagedDir`. Every file `prove()`
+reads is then covered by the two pins, as long as you pass the returned
+witness paths. A file that does not match throws
+with `code` `RELEASE_PIN_MISMATCH`.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `stagedDir` | `string` | Local manifest directory to pass as `manifestDir` |
-| `manifestJson` | `string` | Raw downloaded manifest JSON |
+| `manifestJson` | `string` | Raw staged manifest JSON |
 | `shape` | `string` | Echoed release shape |
 | `releaseSha` | `string` | First 16 hex chars of SHA256 of `<shape>-SHA256SUMS` |
-
-### Example
+| `witnessGenPath` | `string?` | Staged `witness_gen.wasm`, with `expected` |
+| `witnessGenSidecarPath` | `string?` | Staged `witness_gen.json`, with `expected` |
 
 ```typescript
-import { downloadRelease, loadCircuitConfig, prove } from '@baerae/zkap-zkp/node';
+import { loadRelease, prove } from '@baerae/zkap-zkp/node';
 
-const release = await downloadRelease({
-  baseUrl: 'https://static.example.com/zkap/releases/v0.1.5',
-  shape: '3-of-3',
-  expectedReleaseSha: '50aaaa8fe35fc261',
+const release = await loadRelease({
+  releaseDir: '/path/to/flat-release',
+  shape: '3-of-6',
+  expected: { sums: '<sha256 of 3-of-6-SHA256SUMS>', witnessGenJson: '<sha256 of witness_gen.json>' },
 });
-const config = await loadCircuitConfig(release.stagedDir);
-const result = await prove(config, {
+const proof = await prove({
   ...request,
   manifestDir: release.stagedDir,
+  witnessGenPath: release.witnessGenPath!,
+  witnessGenSidecarPath: release.witnessGenSidecarPath!,
 });
-```
-
-The facade's React Native export uses `expo-file-system` for filesystem access. Install it with
-`npx expo install expo-file-system` when using `downloadRelease()` or
-`loadCircuitConfig()` in a mobile app.
-
----
-
-## getCachedReleaseInfo
-
-Read-only check of whether a release is already staged, without any network
-request. Use it to skip the consent/download screen when the proving bundle is
-already present. Available in Node.js and React Native.
-
-### Input
-
-```typescript
-interface GetCachedReleaseInfoOpts {
-  cacheDir?: string;          // defaults to os.tmpdir() (Node) / app cache (RN)
-  shape: '1-of-1' | '3-of-3' | string;
-  expectedReleaseSha: string; // pins which staged directory to inspect, offline
-}
-```
-
-### Output
-
-```typescript
-interface CachedReleaseInfo {
-  exists: boolean;     // a staged directory for this (releaseSha, shape) exists
-  valid: boolean;      // it passes integrity checks and is usable by prove()
-  stagedDir?: string;  // present when exists is true
-  releaseSha?: string;
-  totalBytes?: number; // sum of manifest artifact sizes, when known
-}
-```
-
-`expectedReleaseSha` is required because the staged directory name encodes the
-release SHA, so the lookup needs it to find the directory without downloading
-`<shape>-SHA256SUMS`. Validation is performed against the staged `manifest.json`:
-Node re-verifies each artifact's content SHA256; React Native verifies each
-artifact's size (matching `downloadRelease()`).
-
-### Example
-
-```typescript
-import { getCachedReleaseInfo, downloadRelease } from '@baerae/zkap-zkp/react-native';
-
-const cached = await getCachedReleaseInfo({
-  shape: '3-of-3',
-  expectedReleaseSha: '50aaaa8fe35fc261',
-});
-
-if (!cached.valid) {
-  // Show the "download ~{cached.totalBytes ?? estimate} MB over Wi-Fi" prompt,
-  // then download with progress + cancellation.
-  await downloadRelease({ baseUrl, shape: '3-of-3', expectedReleaseSha: '50aaaa8fe35fc261', onProgress });
-}
 ```
 
 ---
 
-## loadCircuitConfig / normalizeCircuitConfig
+## loadCircuitConfig
 
 `loadCircuitConfig(manifestDir)` reads `config.json` from a staged release
-directory, verifies it against `manifest.json`, and returns the public facade
-camelCase `CircuitConfig`.
-
-`normalizeCircuitConfig(input)` performs only the shape conversion/validation
-and is available in every runtime.
-
-```typescript
-import { loadCircuitConfig, normalizeCircuitConfig } from '@baerae/zkap-zkp/node';
-
-const config = await loadCircuitConfig(release.stagedDir);
-const sameShape = normalizeCircuitConfig({
-  max_jwt_b64_len: 1024,
-  max_payload_b64_len: 896,
-  max_aud_len: 155,
-  max_exp_len: 20,
-  max_iss_len: 93,
-  max_nonce_len: 93,
-  max_sub_len: 93,
-  n: 3,
-  k: 3,
-  tree_height: 15,
-  num_audience_limit: 5,
-  claims: ['aud', 'exp', 'iss', 'nonce', 'sub'],
-  forbidden_string: 'forbidden',
-});
-```
+directory, verifies it against `manifest.json`, and returns the camelCase
+`CircuitConfig`.
 
 ---
 
@@ -547,23 +384,32 @@ Requires a manifest-backed CRS/proving bundle on disk.
 | `anchor` | `string[]` | Anchor polynomial evaluations (from `generateAnchor`) |
 | `hSignUserOp` | `string` | Signed UserOperation hash |
 | `random` | `string` | Random blinding value |
+| `witnessGenPath` | `string` | Path to `witness_gen.wasm` |
+| `witnessGenSidecarPath` | `string` | Path to its `witness_gen.json` sidecar |
 
 ### ProveResult / JsProofOutput
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `proofs` | `string[][]` | Solidity-compatible proof per JWT: `[ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]` |
-| `sharedInputs` | `string[]` | Public inputs shared across all JWTs (decimal strings) |
-| `partialRhsList` | `string[]` | `partial_rhs` per JWT (decimal string) |
-| `jwtExpList` | `string[]` | `jwt_exp` per JWT (decimal string) |
+| `proofs` | `string[][]` | Per JWT, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words: A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo) |
+| `sharedInputs` | `string[]` | Public inputs shared across all JWTs, each `0x` + 64 hex digits |
+| `partialRhsList` | `string[]` | `partial_rhs` per JWT, `0x` + 64 hex digits |
+| `jwtExpList` | `string[]` | `jwt_exp` per JWT, `0x` + 64 hex digits |
+| `timing` | `JsProveTiming` | Phase timing in milliseconds (Node.js only) |
+
+React Native returns `proofs`, `shared_inputs`, `partial_rhs_list` and
+`jwt_exp_list`, and takes the request in snake_case (`manifest_dir`,
+`witness_gen_path`, ...).
 
 ### Node.js
 
 ```typescript
 import { prove } from '@baerae/zkap-zkp/node';
 
-const result = await prove(config, {
+const result = await prove({
   manifestDir: '/path/to/bundle',
+  witnessGenPath: '/path/to/witness_gen.wasm',
+  witnessGenSidecarPath: '/path/to/witness_gen.json',
   credentials: [...],
   merkleRoot: '...',
   anchor: anchor.evaluations,
@@ -578,17 +424,38 @@ console.log(result.sharedInputs);  // Shared public inputs
 ### React Native
 
 ```typescript
-import { prove } from '@baerae/zkap-zkp/react-native';
+import { prove } from '@baerae/zkap-zkp-react-native';
 
-const result = await prove(config, {
-  manifestDir: '/path/to/bundle',
+const result = await prove({
+  manifest_dir: '/path/to/bundle',
+  witness_gen_path: '/path/to/witness_gen.wasm',
+  witness_gen_sidecar_path: '/path/to/witness_gen.json',
   credentials: [...],
-  merkleRoot: '...',
+  merkle_root: '...',
   anchor: anchor.evaluations,
-  hSignUserOp: '...',
+  h_sign_user_op: '...',
   random: '...',
 });
+console.log(result.shared_inputs);
 ```
+
+---
+
+## verify
+
+Groth16-verify proofs from `prove` against the bundle's `pvk.bin`. Node.js only.
+
+```typescript
+import { verify } from '@baerae/zkap-zkp/node';
+
+const { proofs, sharedInputs, partialRhsList, jwtExpList } = result;
+const { results, allValid } = await verify(manifestDir, { proofs, sharedInputs, partialRhsList, jwtExpList });
+```
+
+Every proof word and public input is parsed before the bundle is loaded: an
+empty batch, a non-canonical Fp, a point outside the BLS12-381 subgroup, or a
+public input without `0x` or at or above `r` throws. The bundle is loaded once
+per process and shared with `prove`.
 
 ---
 
@@ -598,10 +465,7 @@ All functions throw on invalid input. Common error cases:
 
 | Error | Cause |
 |-------|-------|
-| `UnsupportedPlatformError` for `prove` | Calling `prove` in WebAssembly |
-| `UnsupportedPlatformError` for `downloadRelease` | Calling `downloadRelease` in WebAssembly |
-| `UnsupportedPlatformError` for `verify` | Calling `verify` outside Node.js |
-| `release SHA mismatch` | `expectedReleaseSha` does not match downloaded `<shape>-SHA256SUMS` |
+| `release artifact <name>: expected <a>, got <b>` from `loadRelease` | A release artifact does not match `<shape>-SHA256SUMS` |
 | `config.json SHA256 mismatch` | `config.json` no longer matches `manifest.json` |
-| `AbortError` from `downloadRelease` | The supplied `signal` was aborted; partial staging is cleaned up |
-| `SHA256 mismatch` / `invalid size` from `downloadRelease` | A downloaded artifact failed verification (Node: content SHA256; React Native: size) |
+| `RELEASE_PIN_MISMATCH` from `loadRelease` | `<shape>-SHA256SUMS` or `witness_gen.json` does not hash to `expected` |
+| `refusing to stage into …` from `loadRelease` | The staging directory is a symlink, another user's, or open to group or others |

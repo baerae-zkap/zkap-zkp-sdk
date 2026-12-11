@@ -40,7 +40,7 @@ type ProofOutput = {
   partialRhsList: string[]
   jwtExpList: string[]
 }
-type ProveFn = (config: unknown, request: unknown) => ProofOutput
+type ProveFn = (request: unknown) => ProofOutput
 type VerifyFn = (manifestDir: string, proofOutput: ProofOutput) => {
   results: boolean[]
   allValid: boolean
@@ -48,24 +48,6 @@ type VerifyFn = (manifestDir: string, proofOutput: ProofOutput) => {
 
 let prove: ProveFn
 let verify: VerifyFn
-
-function dummyConfig() {
-  return {
-    maxJwtB64Len: 1024,
-    maxPayloadB64Len: 640,
-    maxAudLen: 155,
-    maxExpLen: 20,
-    maxIssLen: 93,
-    maxNonceLen: 93,
-    maxSubLen: 93,
-    n: 1,
-    k: 1,
-    treeHeight: 1,
-    numAudienceLimit: 5,
-    claims: ['aud', 'exp', 'iss', 'nonce', 'sub'],
-    forbiddenString: 'forbidden',
-  }
-}
 
 const ZERO_FE = '0x00'
 
@@ -83,8 +65,10 @@ describe('@baerae/zkap-zkp-node • prove', function () {
     context('when the directory does not exist', function () {
       it('throws synchronously with an Error', function () {
         expect(() =>
-          prove(dummyConfig(), {
+          prove({
             manifestDir: '/tmp/zkap-this-path-does-not-exist',
+            witnessGenPath: '/tmp/zkap-this-path-does-not-exist/witness_gen.wasm',
+            witnessGenSidecarPath: '/tmp/zkap-this-path-does-not-exist/witness_gen.json',
             random: ZERO_FE,
             hSignUserOp: ZERO_FE,
             anchor: [ZERO_FE],
@@ -106,8 +90,10 @@ describe('@baerae/zkap-zkp-node • prove', function () {
       it('throws synchronously with an Error', function () {
         const dir = mkdtempSync(join(tmpdir(), 'zkap-empty-manifest-'))
         expect(() =>
-          prove(dummyConfig(), {
+          prove({
             manifestDir: dir,
+            witnessGenPath: join(dir, 'witness_gen.wasm'),
+            witnessGenSidecarPath: join(dir, 'witness_gen.json'),
             random: ZERO_FE,
             hSignUserOp: ZERO_FE,
             anchor: [ZERO_FE],
@@ -130,8 +116,10 @@ describe('@baerae/zkap-zkp-node • prove', function () {
         const dir = mkdtempSync(join(tmpdir(), 'zkap-bad-manifest-'))
         writeFileSync(join(dir, 'manifest.json'), '{ not valid json')
         expect(() =>
-          prove(dummyConfig(), {
+          prove({
             manifestDir: dir,
+            witnessGenPath: join(dir, 'witness_gen.wasm'),
+            witnessGenSidecarPath: join(dir, 'witness_gen.json'),
             random: ZERO_FE,
             hSignUserOp: ZERO_FE,
             anchor: [ZERO_FE],
@@ -168,7 +156,7 @@ describe('@baerae/zkap-zkp-node • prove', function () {
       it('reaches the witness/adapter layer and rejects', function () {
         this.timeout(180_000)
         const req = placeholderRequest(fixture!.config, fixture!.manifestDir)
-        expect(() => prove(fixture!.config, req)).to.throw(Error)
+        expect(() => prove(req)).to.throw(Error)
       })
     })
 
@@ -177,7 +165,7 @@ describe('@baerae/zkap-zkp-node • prove', function () {
         this.timeout(180_000)
         const req = placeholderRequest(fixture!.config, fixture!.manifestDir)
         req.credentials = [...req.credentials, ...req.credentials]
-        expect(() => prove(fixture!.config, req)).to.throw(Error)
+        expect(() => prove(req)).to.throw(Error)
       })
     })
 
@@ -189,7 +177,7 @@ describe('@baerae/zkap-zkp-node • prove', function () {
           ...c,
           merklePath: c.merklePath.slice(0, -1),
         }))
-        expect(() => prove(fixture!.config, req)).to.throw(Error)
+        expect(() => prove(req)).to.throw(Error)
       })
     })
 
@@ -203,7 +191,7 @@ describe('@baerae/zkap-zkp-node • prove', function () {
         )
         const req = placeholderRequest(cfg, fixture!.manifestDir)
         req.credentials = req.credentials.map((c) => ({ ...c, merkleLeafIdx: oob }))
-        expect(() => prove(cfg, req)).to.throw(Error)
+        expect(() => prove(req)).to.throw(Error)
       })
     })
   })
@@ -229,10 +217,10 @@ describe('@baerae/zkap-zkp-node • prove', function () {
           witnessGenPath: fixture!.witnessGenPath,
           witnessGenSidecarPath: fixture!.witnessGenSidecarPath,
         }
-        const out = prove(fixture!.config, req)
+        const out = prove(req)
         const k = fixture!.config.k
         expect(out.proofs).to.be.an('array').with.length(k)
-        for (const p of out.proofs) expect(p).to.have.length(8)
+        for (const p of out.proofs) expect(p).to.have.length(16)
         expect(out.sharedInputs).to.have.length(6)
         expect(out.partialRhsList).to.have.length(k)
         expect(out.jwtExpList).to.have.length(k)
@@ -250,7 +238,7 @@ describe('@baerae/zkap-zkp-node • prove', function () {
           witnessGenPath: fixture!.witnessGenPath,
           witnessGenSidecarPath: fixture!.witnessGenSidecarPath,
         }
-        const out = prove(fixture!.config, req)
+        const out = prove(req)
         expect(verify(fixture!.manifestDir, out).allValid).to.equal(true)
 
         const sharedInputsTampered = [...out.sharedInputs]

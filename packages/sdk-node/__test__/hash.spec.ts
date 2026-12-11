@@ -43,9 +43,9 @@ const it = binaryMissing ? test.skip : test
 // Shared fixtures
 // ---------------------------------------------------------------------------
 
-// Values match the integration test fixture in zkap-circuit/tests/groth16_integration.rs.
+// Values match the reference circuit's Groth16 integration-test fixture.
 // Lengths (max_iss_len, max_sub_len, etc.) must be multiples of 31 bytes
-// (BN254 scalar field limb width: (254-1)/8 = 31).
+// (BLS12-381 scalar field limb width: (255-1)/8 = 31).
 const DEFAULT_CONFIG = {
   maxJwtB64Len: 1024,
   maxPayloadB64Len: 640,
@@ -104,6 +104,10 @@ it('generateHash: accepts hex-prefixed input strings (chained hashing)', async (
   const first: string = await generateHash(['1'])
   const result: string = await generateHash([first])
   t.regex(result, HEX_RE)
+})
+
+it('generateHash: rejects an empty list as INVALID_INPUT', (t) => {
+  t.throws(() => generateHash([]), { code: 'INVALID_INPUT' })
 })
 
 it('generateHash: rejects non-numeric / non-hex string (throws synchronously)', (t) => {

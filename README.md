@@ -1,6 +1,6 @@
 # zkap-zkp SDK
 
-Zero-Knowledge Proof SDK for Node.js, WebAssembly, and React Native, based on Groth16 (BN254) and Poseidon hash.
+Zero-Knowledge Proof SDK for Node.js, WebAssembly, and React Native, based on Groth16 (BLS12-381) and Poseidon hash.
 
 ## Packages
 
@@ -9,63 +9,28 @@ Zero-Knowledge Proof SDK for Node.js, WebAssembly, and React Native, based on Gr
 | [`@baerae/zkap-zkp-node`](./packages/sdk-node) | Node.js | `npm install @baerae/zkap-zkp-node` |
 | [`@baerae/zkap-zkp-wasm`](./packages/sdk-wasm) | Browser WebAssembly | `npm install @baerae/zkap-zkp-wasm` |
 | [`@baerae/zkap-zkp-react-native`](./packages/sdk-react-native) | React Native | `npm install @baerae/zkap-zkp-react-native` |
-| [`@baerae/zkap-zkp`](./packages/sdk) | Compatibility facade | `npm install @baerae/zkap-zkp <runtime package>` |
+| [`@baerae/zkap-zkp`](./packages/sdk) | Node.js facade (`/node`, `/node-sync`) | `npm install @baerae/zkap-zkp @baerae/zkap-zkp-node` |
 
-Install the package for the runtime you actually run. The runtime-specific
-packages are the recommended default for new applications.
-
-The compatibility facade keeps the historical `@baerae/zkap-zkp` import paths,
-but its runtime packages are optional peers. Installing `@baerae/zkap-zkp` by
-itself does not install a Node, WebAssembly, or React Native implementation.
-Install exactly one matching runtime package beside it when you need the facade:
-
-```bash
-# Node.js facade API
-npm install @baerae/zkap-zkp @baerae/zkap-zkp-node
-
-# Browser/WebAssembly facade API
-npm install @baerae/zkap-zkp @baerae/zkap-zkp-wasm
-
-# React Native facade API
-npx expo install @baerae/zkap-zkp @baerae/zkap-zkp-react-native
-```
-
-This package manager model is intentional: npm cannot reliably infer whether a
-consumer project is a Node.js server, a browser bundle, or a React Native app at
-install time, so the runtime package is selected explicitly by the application.
-
-The runtime packages expose their existing runtime-specific APIs. Use the
-`@baerae/zkap-zkp` facade only when you need the uniform Promise-based API and
-helpers such as `downloadRelease()`.
+Install the package for the runtime you run. `@baerae/zkap-zkp` is a thin
+Node.js layer over `@baerae/zkap-zkp-node`: `@baerae/zkap-zkp/node` is
+Promise-based and `@baerae/zkap-zkp/node-sync` is synchronous. It has no root,
+browser or React Native entry point; browsers use `@baerae/zkap-zkp-wasm` and
+React Native apps use `@baerae/zkap-zkp-react-native` directly.
 
 ## Capability Matrix
 
-### Core API
-
-Functions actively used in production integrations through the compatibility
-facade.
-
 | API | Node.js | WASM | React Native | Notes |
 |-----|---------|------|--------------|-------|
-| `generateHash` | async | async | async | Poseidon hash |
-| `generateAudHash` | async | async | async | Audience hash |
-| `generateAnchor` | async | async | async | Threshold anchor |
-| `prove` | async | -- | async | Requires CRS/proving bundle |
-| `downloadRelease` | async | -- | async | Downloads/stages a release bundle into `manifestDir` |
-| `loadCircuitConfig` | async | -- | async | Reads `config.json` as facade camelCase config |
-
-### Utility API
-
-Available for custom integrations. Not used in current production deployments.
-
-| API | Node.js | WASM | React Native | Notes |
-|-----|---------|------|--------------|-------|
-| `generateLeafHash` | async | async | async | Merkle leaf hash |
-| `normalizeCircuitConfig` | sync | sync | sync | Converts release `config.json` snake_case to facade camelCase |
+| `generateHash` | yes | yes | yes | Poseidon hash of a fixed number of field elements (trailing zeros are not distinguished) |
+| `generateAudHash` | yes | yes | yes | Audience hash |
+| `generateAnchor` | yes | yes | yes | Threshold anchor |
+| `deriveSelector` | yes | yes | yes | Anchor slot selector |
+| `generateLeafHash` | yes | yes | yes | Merkle leaf hash |
+| `loadRelease` | yes | -- | -- | Stages a release bundle into `manifestDir` |
+| `prove` | yes | -- | yes | Requires a staged release bundle |
+| `verify` | yes | -- | -- | Groth16 verify against the bundle's `pvk.bin` |
 
 > `prove` is not available in WASM due to memory constraints. Use Node.js (server-side) or React Native (on-device).
-
-> Trusted setup is not included in the public facade. `verify` is available in Node.js and throws `UnsupportedPlatformError` in WASM and React Native.
 
 ## Quick Start
 
@@ -92,9 +57,15 @@ import { loadRelease, prove } from '@baerae/zkap-zkp-node';
 
 const release = loadRelease({
   releaseDir: '/path/to/flat-release',
-  shape: '3-of-3',
+  shape: '3-of-6',
+  expected: { sums: '<sha256 of 3-of-6-SHA256SUMS>', witnessGenJson: '<sha256 of witness_gen.json>' },
 });
-const result = prove(config, { manifestDir: release.stagedDir, ...request });
+const result = prove({
+  ...request,
+  manifestDir: release.stagedDir,
+  witnessGenPath: release.witnessGenPath!,
+  witnessGenSidecarPath: release.witnessGenSidecarPath!,
+});
 ```
 
 ## Quick Start -- Browser (WebAssembly)
@@ -123,17 +94,23 @@ import { generateHash, generateAnchor, prove } from '@baerae/zkap-zkp-react-nati
 const hash = await generateHash(['0x1', '0x2']);
 
 // Proving expects an app-accessible manifest directory containing the CRS bundle.
-const result = await prove(config, { manifest_dir: manifestDir, ...request });
+const result = await prove({
+  ...request,
+  manifest_dir: manifestDir,
+  witness_gen_path: witnessGenPath,
+  witness_gen_sidecar_path: witnessGenSidecarPath,
+});
 ```
 
-> Requires Expo New Architecture (`expo-modules-core >= 1.12.0`). Native binaries (iOS XCFramework, Android `.so`) are bundled in the package. The compatibility facade's React Native `downloadRelease()` helper uses `expo-file-system`; install it with `npx expo install expo-file-system` if your app uses that helper.
+> Native binaries (iOS XCFramework, Android `.so`) are bundled in the package.
 
 See the [React Native Guide](docs/REACT_NATIVE_GUIDE.md) for full setup instructions.
 
 ## Naming Conventions
 
-The compatibility facade uses **camelCase** config fields in every runtime.
-The direct React Native runtime package keeps its historical snake_case shape.
+Node.js and WASM take **camelCase** config fields and return camelCase
+results. The React Native package keeps its historical snake_case config and
+result shape (for example `h_aud_list`, `shared_inputs`).
 
 | Node.js / WASM | React Native |
 |-----------------|--------------|
@@ -146,37 +123,29 @@ See the [API Reference](docs/API_REFERENCE.md) for full type definitions.
 
 ## Proving Bundle
 
-The CRS/proving bundle is **not bundled in npm**. Large proving artifacts should
-be served separately (for example from S3 or a CDN), then converted to the
-`manifestDir` layout consumed by `prove()`.
-
-Use `downloadRelease({ baseUrl, shape })` when the remote directory uses the
-zkap-circuit flat release layout:
+The CRS/proving bundle is **not bundled in npm**. Serve the circuit release
+bundle's flat prefixed layout from your own storage, copy it to a local
+directory, and stage it with `loadRelease({ releaseDir, shape })`:
 
 ```text
-<baseUrl>/
-  3-of-3-manifest.json
-  3-of-3-circuit.ar1cs
-  3-of-3-pk.bin
-  3-of-3-vk.bin
-  3-of-3-pvk.bin
-  3-of-3-Groth16Verifier.sol
-  3-of-3-config.json
-  3-of-3-SHA256SUMS
-  witness_gen.wasm
+<releaseDir>/
+  3-of-6-manifest.json
+  3-of-6-circuit.ar1cs
+  3-of-6-pk.bin
+  3-of-6-vk.bin
+  3-of-6-pvk.bin
+  3-of-6-Groth16Verifier.sol
+  3-of-6-config.json
+  3-of-6-SHA256SUMS
 ```
 
-`downloadRelease()` returns `{ stagedDir, manifestJson, shape, releaseSha }`.
-Pass `stagedDir` as `manifestDir`. In production, pin `expectedReleaseSha` to
-the first 16 hex chars of SHA256 of `<shape>-SHA256SUMS` from a trusted release
-channel.
-
-- **WASM:** `prove()` is not supported.
-- **Browser/WASM:** `downloadRelease()` is not supported because browsers cannot
-  expose a native filesystem `manifestDir` to the prover.
-- **Node sync compatibility:** the direct `@baerae/zkap-zkp-node` package is
-  synchronous. The compatibility facade also exposes `@baerae/zkap-zkp/node-sync`
-  for a synchronous Node-only API.
+`loadRelease()` returns `{ stagedDir, manifestJson, shape, releaseSha }`. Pass
+`stagedDir` as `manifestDir`. The witness generator (`witness_gen.wasm` + its
+`witness_gen.json` sidecar) is distributed separately, and `prove()` requires
+both paths. To pin the release, put the two files in `releaseDir` and call
+`loadRelease({ releaseDir, shape, expected })`: it checks them, stages them and
+also returns `witnessGenPath` and `witnessGenSidecarPath`. Pass those returned
+paths to `prove()`.
 
 ## Documentation
 
@@ -198,7 +167,7 @@ cargo clippy --workspace -- -D warnings
 # Build WASM
 cd packages/sdk-wasm && wasm-pack build --target web
 
-# Build TypeScript facade
+# Build the Node.js facade
 cd packages/sdk && npm run build
 
 # Run Node.js tests

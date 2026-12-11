@@ -9,7 +9,8 @@
  *   1. anchor generation for the padToThree shapes (1/2/3 accounts placed in
  *      an explicit 6-slot layout with named dummies),
  *   2. deriveSelector membership results + error codes (NO_VALID_SELECTOR /
- *      DIMENSION_MISMATCH on the poisoning regression cases),
+ *      DIMENSION_MISMATCH on the poisoning regression cases, INVALID_INPUT for
+ *      an anchor evaluation at or above the field modulus),
  *   3. audience-hash results per aud combination.
  *
  * Expected values are captured from the node binding at generation time; the
@@ -72,6 +73,16 @@ for (const [name, secrets6] of Object.entries(ANCHORS)) {
   anchors[name] = { secrets6, evaluations: generateAnchor(CONFIG_3OF6, secrets6).evaluations }
 }
 
+// BLS12-381 scalar field modulus. An anchor evaluation sent as e + r must be
+// rejected, not reduced onto e.
+const R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n
+const withEvaluation = (anchor, slot, value) =>
+  anchors[anchor].evaluations.map((e, i) => (i === slot ? value : e))
+const plusModulus = (anchor, slot, radix) => {
+  const v = (BigInt(anchors[anchor].evaluations[slot]) + R).toString(radix)
+  return withEvaluation(anchor, slot, radix === 16 ? `0x${v}` : v)
+}
+
 const quoted = (s) => ({ sub: `"${s.sub}"`, iss: `"${s.iss}"`, aud: `"${s.aud}"` })
 
 const DERIVE_CASES = [
@@ -86,18 +97,38 @@ const DERIVE_CASES = [
   { name: 'real account vs poisoned (empty-identity) anchor', anchor: 'poisoned-empty-identity', secrets: [A, REAL_APPLE, A] },
   { name: 'secrets count != k', anchor: 'three-account', secrets: [A, B] },
   { name: 'anchor evaluations != n-k+1', anchor: 'three-account', anchorSlice: 3, secrets: [A, B, C] },
+  // Slot 2 holds A, so reducing e + r back to e would find [0,0,1,0,1,1].
+  { name: 'anchor evaluation e + r in hex', anchor: 'three-account', anchorEvaluations: plusModulus('three-account', 2, 16), secrets: [A, B, C], messageIncludes: 'Value is not below the field modulus' },
+  { name: 'anchor evaluation e + r in decimal', anchor: 'three-account', anchorEvaluations: plusModulus('three-account', 2, 10), secrets: [A, B, C], messageIncludes: 'Value is not below the field modulus' },
+  // The code comes from the error's kind, never from text the caller sent.
+  { name: 'anchor evaluation that reads like an error message', anchor: 'three-account', anchorEvaluations: withEvaluation('three-account', 0, 'No valid selector found'), secrets: [A, B, C] },
 ]
 
+const MESSAGE_BY_CODE = {
+  NO_VALID_SELECTOR: 'No valid selector found',
+  DIMENSION_MISMATCH: 'Dimension mismatch',
+  INVALID_INPUT: 'invalid field-element string',
+}
+
 const deriveCases = DERIVE_CASES.map((c) => {
-  const evals = anchors[c.anchor].evaluations
+  const evals = c.anchorEvaluations ?? anchors[c.anchor].evaluations
   const anchorEvaluations = c.anchorSlice ? evals.slice(0, c.anchorSlice) : evals
   let expect
   try {
     expect = { selector: deriveSelector(CONFIG_3OF6, c.secrets, anchorEvaluations) }
   } catch (e) {
-    expect = { errorCode: e.code, messageIncludes: e.message.includes('No valid selector found') ? 'No valid selector found' : 'Dimension mismatch' }
+    const messageIncludes = c.messageIncludes ?? MESSAGE_BY_CODE[e.code]
+    if (!messageIncludes || !e.message.includes(messageIncludes)) throw new Error(`${c.name}: unexpected ${e.code}: ${e.message}`)
+    expect = { errorCode: e.code, messageIncludes }
   }
-  return { name: c.name, anchor: c.anchor, ...(c.anchorSlice ? { anchorSlice: c.anchorSlice } : {}), secrets: c.secrets, expect }
+  return {
+    name: c.name,
+    anchor: c.anchor,
+    ...(c.anchorSlice ? { anchorSlice: c.anchorSlice } : {}),
+    ...(c.anchorEvaluations ? { anchorEvaluations: c.anchorEvaluations } : {}),
+    secrets: c.secrets,
+    expect,
+  }
 })
 
 const AUD_CASES = [

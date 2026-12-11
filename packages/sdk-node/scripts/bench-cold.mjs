@@ -78,13 +78,13 @@ console.log(`# zkap-zkp-node • cold prove() benchmark`)
 console.log(``)
 console.log(`Each row is one fresh-child-process measurement (no warmup). All times in ms, memory in MB (RSS).`)
 console.log(``)
-console.log(`| backend | run | synthesizeMs | proveMs | totalMs | memBefore | memAfter | memDelta | memPeak | k |`)
-console.log(`|---|---|---:|---:|---:|---:|---:|---:|---:|---:|`)
+console.log(`| run | synthesizeMs | proveMs | totalMs | memBefore | memAfter | memDelta | memPeak | k |`)
+console.log(`|---|---:|---:|---:|---:|---:|---:|---:|---:|`)
 for (const g of allResults) {
   for (let i = 0; i < g.runs.length; i++) {
     const r = g.runs[i]
     console.log(
-      `| ${r.backend} | ${i + 1} | ${fmt(r.synthesizeMs)} | ${fmt(r.proveMs)} | ${fmt(r.totalMs)} | ${fmt(r.memBeforeMb)} | ${fmt(r.memAfterMb)} | ${fmt(r.memDeltaMb)} | ${fmt(r.memPeakMb)} | ${r.k} |`,
+      `| ${i + 1} | ${fmt(r.synthesizeMs)} | ${fmt(r.proveMs)} | ${fmt(r.totalMs)} | ${fmt(r.memBeforeMb)} | ${fmt(r.memAfterMb)} | ${fmt(r.memDeltaMb)} | ${fmt(r.memPeakMb)} | ${r.k} |`,
     )
   }
 }

@@ -3,7 +3,7 @@
 /// Run with:
 ///   wasm-pack test --node packages/sdk-wasm
 ///
-/// Fixtures match zkap-circuit/tests/groth16_integration.rs and
+/// Fixtures match the reference circuit's Groth16 integration test and
 /// packages/sdk-node/__test__/hash.spec.ts so all three test suites
 /// produce consistent results from the same inputs.
 use js_sys::{Array, Reflect, JSON};
@@ -60,7 +60,7 @@ fn dummy_pk_b64() -> String {
     STANDARD.encode(vec![0xffu8; 256])
 }
 
-/// Assert a string matches `0x` + 64 lowercase hex chars (BN254 field element).
+/// Assert a string matches `0x` + 64 lowercase hex chars (BLS12-381 Fr element).
 fn assert_hex256(s: &str) {
     assert!(s.starts_with("0x"), "Expected 0x prefix, got: {s}");
     let hex = &s[2..];
@@ -320,68 +320,27 @@ fn generate_leaf_hash_rejects_null_config() {
     assert!(result.is_err(), "Expected error for null config");
 }
 
-// ---------------------------------------------------------------------------
-// Unsupported proof functions — must return Err, never panic
-// ---------------------------------------------------------------------------
-
-/// Thrown values are `Error` instances (0.1.13+): read `message`/`code`
-/// properties instead of expecting a raw string.
-fn err_message_and_code(err: &JsValue) -> (String, String) {
-    let message = Reflect::get(err, &JsValue::from_str("message"))
+fn error_code(err: &JsValue) -> String {
+    Reflect::get(err, &JsValue::from_str("code"))
         .ok()
         .and_then(|v| v.as_string())
-        .unwrap_or_default();
-    let code = Reflect::get(err, &JsValue::from_str("code"))
-        .ok()
-        .and_then(|v| v.as_string())
-        .unwrap_or_default();
-    (message, code)
+        .unwrap_or_default()
 }
 
 #[wasm_bindgen_test]
-fn groth16_setup_returns_unsupported_error() {
-    let result = zkap_zkp_wasm::groth16_setup();
-    assert!(result.is_err());
-    let (msg, code) = err_message_and_code(&result.unwrap_err());
-    assert!(
-        msg.contains("groth16Setup"),
-        "Error should mention function name, got: {msg}"
-    );
-    assert!(
-        msg.contains("not supported"),
-        "Error should say 'not supported', got: {msg}"
-    );
-    assert_eq!(code, "UNSUPPORTED_PLATFORM");
+fn generate_anchor_rejects_k_above_n_as_invalid_input() {
+    let config = default_config();
+    Reflect::set(&config, &JsValue::from_str("n"), &JsValue::from(2)).unwrap();
+    Reflect::set(&config, &JsValue::from_str("k"), &JsValue::from(4)).unwrap();
+    let secrets =
+        JSON::parse(r#"[{"sub":"s","iss":"i","aud":"a"},{"sub":"s","iss":"i","aud":"a"}]"#)
+            .unwrap();
+    let err = zkap_zkp_wasm::generate_anchor(config, secrets).unwrap_err();
+    assert_eq!(error_code(&err), "INVALID_INPUT");
 }
 
 #[wasm_bindgen_test]
-fn prove_returns_unsupported_error() {
-    let result = zkap_zkp_wasm::prove();
-    assert!(result.is_err());
-    let (msg, code) = err_message_and_code(&result.unwrap_err());
-    assert!(
-        msg.contains("prove"),
-        "Error should mention function name, got: {msg}"
-    );
-    assert!(
-        msg.contains("not supported"),
-        "Error should say 'not supported', got: {msg}"
-    );
-    assert_eq!(code, "UNSUPPORTED_PLATFORM");
-}
-
-#[wasm_bindgen_test]
-fn verify_returns_unsupported_error() {
-    let result = zkap_zkp_wasm::verify();
-    assert!(result.is_err());
-    let (msg, code) = err_message_and_code(&result.unwrap_err());
-    assert!(
-        msg.contains("verify"),
-        "Error should mention function name, got: {msg}"
-    );
-    assert!(
-        msg.contains("not supported"),
-        "Error should say 'not supported', got: {msg}"
-    );
-    assert_eq!(code, "UNSUPPORTED_PLATFORM");
+fn generate_hash_rejects_an_empty_list_as_invalid_input() {
+    let err = zkap_zkp_wasm::generate_hash(vec![]).unwrap_err();
+    assert_eq!(error_code(&err), "INVALID_INPUT");
 }

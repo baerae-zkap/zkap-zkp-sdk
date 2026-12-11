@@ -55,7 +55,7 @@ cd packages/sdk-wasm && wasm-pack test --node
 1. Fork the repository.
 2. Create a branch: `git checkout -b feat/your-feature`
 3. Run `cargo clippy --workspace -- -D warnings` and fix all warnings.
-4. Run `cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2025-0055` and verify no new advisories.
+4. Run `cargo audit --ignore RUSTSEC-2025-0055` and verify no new advisories.
 5. Run tests and ensure they pass.
 6. Open a PR targeting the `develop` branch.
 
@@ -92,7 +92,9 @@ Trusted publishing notes:
 
 - After the first manual/bootstrap publish of each package, connect the package to the GitHub Actions trusted publisher on npm.
 - Once all 8 packages are linked, release publishing runs token-free through OIDC.
-- See the internal release runbook for the first-publish sequence and npm setup checklist.
+- The first publish of a package runs through
+  [`.github/workflows/bootstrap-publish.yml`](./.github/workflows/bootstrap-publish.yml)
+  (and `bootstrap-publish-react-native.yml` for the React Native package).
 
 ## Commit Messages
 

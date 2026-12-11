@@ -75,13 +75,13 @@ export interface ProveRequest {
 }
 
 export interface ProveResult {
-  /** Solidity-compatible proof per proof: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy] */
+  /** Per proof, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words: A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo). */
   proofs: string[][];
-  /** Public inputs shared across all JWTs as decimal strings. */
+  /** Public inputs shared across all JWTs, each as `0x` + 64 hex digits. */
   shared_inputs: string[];
-  /** partial_rhs per JWT as decimal string. */
+  /** partial_rhs per JWT as `0x` + 64 hex digits. */
   partial_rhs_list: string[];
-  /** jwt_exp per JWT as decimal string. */
+  /** jwt_exp per JWT as `0x` + 64 hex digits. */
   jwt_exp_list: string[];
 }
 
@@ -272,7 +272,10 @@ async function runIosWitness(
 
 /**
  * Compute a Poseidon hash of one or more field-element strings (hex or decimal).
- * Returns the result as a 0x-prefixed hex string.
+ * Returns the result as a 0x-prefixed hex string. An empty list is an error.
+ * The hash does not bind the number of inputs: trailing zero elements are not
+ * distinguished (`['5']` and `['5', '0']` hash alike), so fix the count for
+ * each use and do not hash variable-length data with it.
  */
 export async function generateHash(messages: string[]): Promise<string> {
   ensureInitialized();
@@ -347,52 +350,20 @@ export async function generateLeafHash(
  * witness generator supplied via `request.witnessGenPath` +
  * `request.witnessGenSidecarPath` (no longer bundled in the CRS directory).
  */
-export async function prove(
-  config: CircuitConfig,
-  request: ProveRequest,
-): Promise<ProveResult> {
+export async function prove(request: ProveRequest): Promise<ProveResult> {
   ensureInitialized();
-  const nativeConfig = toNativeConfig(config);
   const nativeRequest = toNativeRequest(request);
   if (Platform.OS === 'ios') {
     const prepared = withZkapErrorMessage(() =>
-      nativePrepareWitnessInputs(nativeConfig, nativeRequest)
+      nativePrepareWitnessInputs(nativeRequest)
     );
     const witness = await runIosWitness(prepared);
     return toProofResult(
       withZkapErrorMessage(() =>
-        nativeProveFromWitnessBundleFile(nativeConfig, nativeRequest, witness)
+        nativeProveFromWitnessBundleFile(nativeRequest, witness)
       )
     );
   }
 
-  return toProofResult(
-    withZkapErrorMessage(() => nativeProve(nativeConfig, nativeRequest))
-  );
-}
-
-// ──────────────────────────────────────────────────────────────────
-// Unsupported API — explicit error messages
-// ──────────────────────────────────────────────────────────────────
-
-/**
- * NOT supported on React Native.
- * groth16Setup() has been removed from all SDK packages as of v0.1.2.
- */
-export function groth16Setup(): never {
-  throw new Error(
-    '[zkap/sdk-react-native] groth16Setup() is not supported on mobile. ' +
-    'Note: this function has been removed from all SDK packages as of v0.1.2.',
-  );
-}
-
-/**
- * NOT supported on React Native.
- * Verification is currently kept on-chain / server-side for mobile consumers.
- */
-export function verify(): never {
-  throw new Error(
-    '[zkap/sdk-react-native] verify() is not supported on mobile. ' +
-    'Use the on-chain verifier or the Node SDK verify() helper.',
-  );
+  return toProofResult(withZkapErrorMessage(() => nativeProve(nativeRequest)));
 }

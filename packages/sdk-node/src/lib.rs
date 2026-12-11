@@ -9,18 +9,15 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ark_bn254::{Fq, Fq2, G1Affine, G2Affine};
-use ark_ff::PrimeField;
-use ark_serialize::CanonicalDeserialize;
+use ark_ff::{BigInteger, PrimeField};
 use napi_derive::napi;
 use sha2::{Digest, Sha256};
-use zkap_service::manifest::Manifest;
-use zkap_service::{
+use zkap_zkp_core::{
     generate_anchor as service_generate_anchor, generate_audience_hashes, generate_issuer_key_hash,
     generate_poseidon_hash, prove_bundles, verify as service_verify, AnchorSecret,
-    ArtifactLoadTiming, ArtifactSet, AudienceHashRequest, CircuitConfig, GenerateAnchorRequest,
-    HashRequest, IssuerKeyHashRequest, PreflightMode, Proof, ProveCredential, ProveRequest,
-    ProveResponse, WitnessBundle, BN254, F,
+    ApplicationError, ArtifactLoadTiming, ArtifactSet, AudienceHashRequest, CircuitConfig,
+    GenerateAnchorRequest, HashRequest, IssuerKeyHashRequest, Manifest, ProveCredential,
+    ProveRequest, ProveResponse, WitnessBundle, F,
 };
 
 struct CachedWitnessModule {
@@ -38,6 +35,7 @@ pub enum ZkpErrorCode {
     NoValidSelector,
     DimensionMismatch,
     InvalidInput,
+    ReleasePinMismatch,
     GenericFailure,
 }
 
@@ -47,35 +45,34 @@ impl AsRef<str> for ZkpErrorCode {
             ZkpErrorCode::NoValidSelector => "NO_VALID_SELECTOR",
             ZkpErrorCode::DimensionMismatch => "DIMENSION_MISMATCH",
             ZkpErrorCode::InvalidInput => "INVALID_INPUT",
+            ZkpErrorCode::ReleasePinMismatch => "RELEASE_PIN_MISMATCH",
             ZkpErrorCode::GenericFailure => "GenericFailure",
         }
     }
 }
 
-fn classify(e: &zkap_service::error::ApplicationError) -> ZkpErrorCode {
-    use zkap_service::error::ApplicationError as E;
+fn classify(e: &ApplicationError) -> ZkpErrorCode {
+    use ApplicationError as E;
     match e {
-        E::AnchorDimensionMismatch { .. } => ZkpErrorCode::DimensionMismatch,
-        E::InvalidFormat(m) if m.contains("No valid selector") => ZkpErrorCode::NoValidSelector,
-        E::InvalidFormat(m) if m.starts_with("Dimension mismatch") => {
-            ZkpErrorCode::DimensionMismatch
-        }
+        E::NoValidSelector => ZkpErrorCode::NoValidSelector,
+        E::AnchorDimensionMismatch { .. }
+        | E::SelectorSecretCount { .. }
+        | E::AnchorEvaluationCount { .. } => ZkpErrorCode::DimensionMismatch,
         E::InvalidFormat(_)
+        | E::InvalidCircuitConfig(_)
         | E::InvalidFieldElement { .. }
         | E::AudienceLimitExceeded { .. }
         | E::InvalidClaimValue { .. }
         | E::InvalidBase64(_)
         | E::InvalidRsaModulus(_)
-        | E::FieldParsingError(_)
-        | E::TextEncodingError(_)
-        | E::ParseError(_) => ZkpErrorCode::InvalidInput,
+        | E::TextEncodingError(_) => ZkpErrorCode::InvalidInput,
         _ => ZkpErrorCode::GenericFailure,
     }
 }
 
-/// Map a zkap-service error to a coded napi error. Message strings are
+/// Map a core error to a coded napi error. Message strings are
 /// unchanged from the pre-0.1.13 `from_reason` mapping — only `code` is new.
-fn app_err(e: zkap_service::error::ApplicationError) -> napi::Error<ZkpErrorCode> {
+fn app_err(e: ApplicationError) -> napi::Error<ZkpErrorCode> {
     napi::Error::new(classify(&e), e.to_string())
 }
 
@@ -125,124 +122,140 @@ pub struct JsCircuitConfig {
     pub forbidden_string: String,
 }
 
-/// Convert `JsCircuitConfig` into the native `CircuitConfig` used by zkap-service.
-fn js_config_to_native(c: JsCircuitConfig) -> CircuitConfig {
-    CircuitConfig {
-        max_jwt_b64_len: c.max_jwt_b64_len as u64,
-        max_payload_b64_len: c.max_payload_b64_len as u64,
-        max_aud_len: c.max_aud_len as u64,
-        max_exp_len: c.max_exp_len as u64,
-        max_iss_len: c.max_iss_len as u64,
-        max_nonce_len: c.max_nonce_len as u64,
-        max_sub_len: c.max_sub_len as u64,
-        n: c.n as u64,
-        k: c.k as u64,
-        tree_height: c.tree_height as u64,
-        num_audience_limit: c.num_audience_limit as u64,
+/// Convert `JsCircuitConfig` into the native `CircuitConfig`.
+fn js_config_to_native(c: JsCircuitConfig) -> napi::Result<CircuitConfig, ZkpErrorCode> {
+    fn uint(field: &str, v: f64) -> napi::Result<u64, ZkpErrorCode> {
+        const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+        if (0.0..=MAX_SAFE_INTEGER).contains(&v) && v.fract() == 0.0 {
+            return Ok(v as u64);
+        }
+        Err(napi::Error::new(
+            ZkpErrorCode::InvalidInput,
+            format!("config.{field} must be a non-negative safe integer, got {v}"),
+        ))
+    }
+    Ok(CircuitConfig {
+        max_jwt_b64_len: uint("maxJwtB64Len", c.max_jwt_b64_len)?,
+        max_payload_b64_len: uint("maxPayloadB64Len", c.max_payload_b64_len)?,
+        max_aud_len: uint("maxAudLen", c.max_aud_len)?,
+        max_exp_len: uint("maxExpLen", c.max_exp_len)?,
+        max_iss_len: uint("maxIssLen", c.max_iss_len)?,
+        max_nonce_len: uint("maxNonceLen", c.max_nonce_len)?,
+        max_sub_len: uint("maxSubLen", c.max_sub_len)?,
+        n: uint("n", c.n)?,
+        k: uint("k", c.k)?,
+        tree_height: uint("treeHeight", c.tree_height)?,
+        num_audience_limit: uint("numAudienceLimit", c.num_audience_limit)?,
         claims: c.claims,
         forbidden_string: c.forbidden_string,
-    }
+    })
+}
+
+struct Bundle {
+    artifact_set: ArtifactSet,
+    ar1cs_blake3: String,
 }
 
 struct CachedProver {
-    /// The loaded artifact set. It internally holds the proving key and
-    /// prepared `.ar1cs` matrices; proving is routed through
-    /// `zkap_service::prove_bundles(&artifact_set, ...)` and verification
-    /// through `zkap_service::verify(&artifact_set, ...)`, so this crate
-    /// never borrows `pk` / `prepared_arcs` / `pvk` directly.
-    artifact_set: ArtifactSet,
-    cfg: CircuitConfig,
+    bundle: Arc<Bundle>,
     witness_gen_wasm: CachedWitnessModule,
 }
 
-struct PreparedArtifactsLoad {
-    prepared: Arc<CachedProver>,
-    timing: JsPrepareProverTiming,
+#[derive(Default)]
+struct BundleLoadTiming {
+    manifest_ms: f64,
+    artifact_load_ms: f64,
+    artifacts: ArtifactLoadTiming,
 }
 
+static BUNDLE_CACHE: OnceLock<Mutex<HashMap<String, Arc<Bundle>>>> = OnceLock::new();
 static PROVER_CACHE: OnceLock<Mutex<HashMap<String, Arc<CachedProver>>>> = OnceLock::new();
 
-fn prover_cache() -> &'static Mutex<HashMap<String, Arc<CachedProver>>> {
-    PROVER_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+fn cached<T, E>(
+    cache: &'static OnceLock<Mutex<HashMap<String, Arc<T>>>>,
+    key: String,
+    build: impl FnOnce() -> Result<T, E>,
+) -> Result<(Arc<T>, bool), E> {
+    let cache = cache.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return Ok((hit, true));
+    }
+    let value = Arc::new(build()?);
+    let value = match cache.lock() {
+        Ok(mut c) => c.entry(key).or_insert(value).clone(),
+        Err(_) => value,
+    };
+    Ok((value, false))
 }
 
-/// Cache key for a prepared prover. Combines the canonical CRS
-/// `manifest_dir` with the identity of the app-supplied witness_gen
-/// sidecar, so `prepareProver(dir, wasmA)` followed by
-/// `prove(.., wasmB)` cannot reuse a module compiled for a different
-/// witness generator. The sidecar identity is the sha256 of its bytes;
-/// on read error we fall back to the lossy sidecar path so the key
-/// stays distinct.
-fn prover_cache_key(manifest_dir: &Path, sidecar_path: &Path) -> String {
-    let dir = std::fs::canonicalize(manifest_dir)
-        .unwrap_or_else(|_| manifest_dir.to_path_buf())
+fn canonical_dir(dir: &Path) -> String {
+    std::fs::canonicalize(dir)
+        .unwrap_or_else(|_| dir.to_path_buf())
         .to_string_lossy()
-        .into_owned();
+        .into_owned()
+}
+
+fn bundle(dir: &Path) -> napi::Result<(Arc<Bundle>, Option<BundleLoadTiming>)> {
+    let mut timing = BundleLoadTiming::default();
+    let (bundle, hit) = cached(&BUNDLE_CACHE, canonical_dir(dir), || {
+        let manifest_start = Instant::now();
+        let manifest_bytes = std::fs::read(dir.join("manifest.json"))
+            .map_err(|e| napi::Error::from_reason(format!("read manifest.json: {e}")))?;
+        let manifest: Manifest = serde_json::from_slice(&manifest_bytes)
+            .map_err(|e| napi::Error::from_reason(format!("parse manifest.json: {e}")))?;
+        timing.manifest_ms = elapsed_ms(manifest_start);
+
+        let artifact_start = Instant::now();
+        let (artifact_set, artifacts) = ArtifactSet::load_with_timing(&manifest, dir)
+            .map_err(|e| napi::Error::from_reason(format!("ArtifactSet::load: {e}")))?;
+        timing.artifact_load_ms = elapsed_ms(artifact_start);
+        timing.artifacts = artifacts;
+        Ok::<_, napi::Error>(Bundle {
+            artifact_set,
+            ar1cs_blake3: manifest.ar1cs_blake3,
+        })
+    })?;
+    Ok((bundle, (!hit).then_some(timing)))
+}
+
+fn get_or_load_prepared_artifacts(
+    dir: &Path,
+    witness_gen_path: &Path,
+    sidecar_path: &Path,
+) -> napi::Result<(Arc<CachedProver>, f64, bool, Option<JsPrepareProverTiming>)> {
     let sidecar_id = match std::fs::read(sidecar_path) {
         Ok(bytes) => hex::encode(Sha256::digest(&bytes)),
         Err(_) => sidecar_path.to_string_lossy().into_owned(),
     };
-    format!("{dir}|{sidecar_id}")
-}
-
-fn get_cached_prover(key: &str) -> Option<Arc<CachedProver>> {
-    prover_cache()
-        .lock()
-        .ok()
-        .and_then(|cache| cache.get(key).cloned())
-}
-
-fn load_prepared_artifacts(
-    dir: &Path,
-    witness_gen_path: &Path,
-    sidecar_path: &Path,
-) -> napi::Result<PreparedArtifactsLoad> {
     let total_start = Instant::now();
-
-    let manifest_start = Instant::now();
-    let manifest_bytes = std::fs::read(dir.join("manifest.json"))
-        .map_err(|e| napi::Error::from_reason(format!("read manifest.json: {e}")))?;
-    let manifest: Manifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|e| napi::Error::from_reason(format!("parse manifest.json: {e}")))?;
-    let manifest_ms = elapsed_ms(manifest_start);
-
-    let artifact_start = Instant::now();
-    let (artifact_set, artifact_timing) = ArtifactSet::load_unsigned_with_timing(&manifest, dir)
-        .map_err(|e| napi::Error::from_reason(format!("ArtifactSet::load_unsigned: {e}")))?;
-    let artifact_load_ms = elapsed_ms(artifact_start);
-
-    let wasm_compile_start = Instant::now();
-    // The witness_gen.wasm is now an app-supplied path (+ sidecar),
-    // decoupled from the CRS staged dir. Verify it against the sidecar
-    // and the CRS's `ar1cs_blake3` before compiling.
-    let wasm_bytes =
-        zkap_zkp_prover::load_witness_gen(witness_gen_path, sidecar_path, &manifest.ar1cs_blake3)
+    let mut timing = None;
+    let (prover, cached) = cached(
+        &PROVER_CACHE,
+        format!("{}|{sidecar_id}", canonical_dir(dir)),
+        || {
+            let (bundle, load) = bundle(dir)?;
+            let wasm_compile_start = Instant::now();
+            let wasm_bytes = zkap_zkp_prover::load_witness_gen(
+                witness_gen_path,
+                sidecar_path,
+                &bundle.ar1cs_blake3,
+            )
             .map_err(|e| napi::Error::from_reason(format!("load_witness_gen: {e}")))?;
-    let witness_gen_wasm = compile_witness_module(&wasm_bytes).map_err(napi::Error::from_reason)?;
-    let wasm_compile_ms = elapsed_ms(wasm_compile_start);
-
-    let cfg = artifact_set.cfg.clone();
-    // The loaded `ArtifactSet` already holds the proving key and prepared
-    // matrices internally; cache it whole and let `zkap_service::prove_bundles`
-    // borrow them. There is no longer a separate field-extraction step.
-    let prepared_start = Instant::now();
-    let prepared_ms = elapsed_ms(prepared_start);
-
-    Ok(PreparedArtifactsLoad {
-        prepared: Arc::new(CachedProver {
-            artifact_set,
-            cfg,
-            witness_gen_wasm,
-        }),
-        timing: prepare_timing(
-            total_start,
-            manifest_ms,
-            artifact_load_ms,
-            artifact_timing,
-            prepared_ms,
-            wasm_compile_ms,
-        ),
-    })
+            let witness_gen_wasm =
+                compile_witness_module(&wasm_bytes).map_err(napi::Error::from_reason)?;
+            timing = Some(prepare_timing(
+                total_start,
+                load,
+                elapsed_ms(wasm_compile_start),
+            ));
+            Ok::<_, napi::Error>(CachedProver {
+                bundle,
+                witness_gen_wasm,
+            })
+        },
+    )?;
+    let load_ms = timing.as_ref().map_or(0.0, |t| t.total_ms);
+    Ok((prover, load_ms, cached, timing))
 }
 
 fn compile_witness_module(wasm_bytes: &[u8]) -> Result<CachedWitnessModule, String> {
@@ -254,51 +267,26 @@ fn compile_witness_module(wasm_bytes: &[u8]) -> Result<CachedWitnessModule, Stri
 
 fn prepare_timing(
     total_start: Instant,
-    manifest_ms: f64,
-    artifact_load_ms: f64,
-    artifact_timing: ArtifactLoadTiming,
-    prepared_ms: f64,
+    load: Option<BundleLoadTiming>,
     wasm_compile_ms: f64,
 ) -> JsPrepareProverTiming {
+    let load = load.unwrap_or_default();
     JsPrepareProverTiming {
         total_ms: elapsed_ms(total_start),
-        manifest_ms,
-        artifact_load_ms,
-        ar1cs_ms: artifact_timing.ar1cs_ms,
-        pk_ms: artifact_timing.pk_ms,
-        vk_ms: artifact_timing.vk_ms,
-        pvk_ms: artifact_timing.pvk_ms,
-        circuit_config_ms: artifact_timing.circuit_config_ms,
-        evm_verifier_ms: artifact_timing.evm_verifier_ms,
-        witness_gen_wasm_ms: artifact_timing.witness_gen_wasm_ms,
-        prepared_ms,
+        manifest_ms: load.manifest_ms,
+        artifact_load_ms: load.artifact_load_ms,
+        ar1cs_ms: load.artifacts.ar1cs_ms,
+        pk_ms: load.artifacts.pk_ms,
+        vk_ms: load.artifacts.vk_ms,
+        pvk_ms: load.artifacts.pvk_ms,
+        circuit_config_ms: load.artifacts.circuit_config_ms,
+        evm_verifier_ms: load.artifacts.evm_verifier_ms,
         wasm_compile_ms,
     }
 }
 
 fn elapsed_ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1_000.0
-}
-
-fn get_or_load_prepared_artifacts(
-    dir: &Path,
-    witness_gen_path: &Path,
-    sidecar_path: &Path,
-) -> napi::Result<(Arc<CachedProver>, f64, bool, Option<JsPrepareProverTiming>)> {
-    let key = prover_cache_key(dir, sidecar_path);
-    if let Some(cached) = get_cached_prover(&key) {
-        return Ok((cached, 0.0, true, None));
-    }
-
-    let loaded = load_prepared_artifacts(dir, witness_gen_path, sidecar_path)?;
-    let load_ms = loaded.timing.total_ms;
-
-    if let Ok(mut cache) = prover_cache().lock() {
-        let entry = cache.entry(key).or_insert_with(|| loaded.prepared.clone());
-        return Ok((entry.clone(), load_ms, false, Some(loaded.timing)));
-    }
-
-    Ok((loaded.prepared, load_ms, false, Some(loaded.timing)))
 }
 
 #[cfg(target_os = "linux")]
@@ -407,11 +395,13 @@ fn js_proof_request_to_native(request: JsProofRequest) -> ProveRequest {
         credentials: request
             .credentials
             .into_iter()
-            .map(|c| ProveCredential {
-                jwt: c.jwt,
-                rsa_modulus_b64: c.rsa_modulus_b64,
-                merkle_path: c.merkle_path,
-                merkle_leaf_idx: c.merkle_leaf_idx as u64,
+            .map(|c| {
+                ProveCredential::new(
+                    c.jwt,
+                    c.rsa_modulus_b64,
+                    c.merkle_path,
+                    c.merkle_leaf_idx as u64,
+                )
             })
             .collect(),
     }
@@ -423,7 +413,10 @@ fn js_proof_request_to_native(request: JsProofRequest) -> ProveRequest {
 
 /// Compute a Poseidon hash of one or more field-element strings (hex or decimal).
 ///
-/// Returns the result as a 0x-prefixed hex string.
+/// Returns the result as a 0x-prefixed hex string. An empty list is an error.
+/// The hash does not bind the number of inputs: trailing zero elements are
+/// not distinguished (`["5"]` and `["5", "0"]` hash alike), so fix the count
+/// for each use and do not hash variable-length data with it.
 #[napi]
 pub fn generate_hash(messages: Vec<String>) -> napi::Result<String, ZkpErrorCode> {
     let response = generate_poseidon_hash(HashRequest {
@@ -452,7 +445,7 @@ pub fn generate_anchor(
     config: JsCircuitConfig,
     secrets: Vec<JsSecret>,
 ) -> napi::Result<JsAnchorResult, ZkpErrorCode> {
-    let params = js_config_to_native(config);
+    let params = js_config_to_native(config)?;
     let secrets: Vec<AnchorSecret> = secrets
         .into_iter()
         .map(|s| AnchorSecret {
@@ -462,8 +455,8 @@ pub fn generate_anchor(
         })
         .collect();
 
-    let anchor = service_generate_anchor(&params, GenerateAnchorRequest { secrets })
-        .map_err(app_err)?;
+    let anchor =
+        service_generate_anchor(&params, GenerateAnchorRequest { secrets }).map_err(app_err)?;
 
     Ok(JsAnchorResult {
         evaluations: anchor.anchor_evaluations,
@@ -488,22 +481,7 @@ pub fn derive_selector(
     secrets: Vec<JsSecret>,
     anchor_evaluations: Vec<String>,
 ) -> napi::Result<Vec<u32>, ZkpErrorCode> {
-    let params = js_config_to_native(config);
-
-    // The rust core reports a wrong-length anchor as an exhausted selector
-    // search ("No valid selector found"), which would mis-classify the error
-    // — reject the dimension violation up front. Keep this message in sync
-    // with packages/sdk-wasm/src/lib.rs.
-    let expected_evals = (params.n - params.k + 1) as usize;
-    if anchor_evaluations.len() != expected_evals {
-        return Err(napi::Error::new(
-            ZkpErrorCode::DimensionMismatch,
-            format!(
-                "Dimension mismatch: anchor_evaluations length must be n - k + 1 = {expected_evals}, got {}",
-                anchor_evaluations.len()
-            ),
-        ));
-    }
+    let params = js_config_to_native(config)?;
 
     let secrets: Vec<AnchorSecret> = secrets
         .into_iter()
@@ -514,8 +492,8 @@ pub fn derive_selector(
         })
         .collect();
 
-    let selector = zkap_service::derive_selector(&params, &secrets, &anchor_evaluations)
-        .map_err(app_err)?;
+    let selector =
+        zkap_zkp_core::derive_selector(&params, &secrets, &anchor_evaluations).map_err(app_err)?;
 
     Ok(selector.into_iter().map(u32::from).collect())
 }
@@ -539,7 +517,7 @@ pub fn generate_aud_hash(
     config: JsCircuitConfig,
     aud_list: Vec<String>,
 ) -> napi::Result<JsAudHashResult, ZkpErrorCode> {
-    let params = js_config_to_native(config);
+    let params = js_config_to_native(config)?;
     let result = generate_audience_hashes(
         &params,
         AudienceHashRequest {
@@ -567,7 +545,7 @@ pub fn generate_leaf_hash(
     iss: String,
     pk_b64: String,
 ) -> napi::Result<String, ZkpErrorCode> {
-    let params = js_config_to_native(config);
+    let params = js_config_to_native(config)?;
     let response = generate_issuer_key_hash(
         &params,
         IssuerKeyHashRequest {
@@ -590,7 +568,9 @@ pub struct JsProveCredential {
     pub jwt: String,
     /// Base64 of the 256-byte RSA-2048 modulus of the issuer key.
     pub rsa_modulus_b64: String,
-    /// Merkle authentication path siblings as hex/decimal field-element strings.
+    /// Issuer-key Merkle path as the on-chain `getMerklePath()` returns it
+    /// (leaf sibling first, then bottom to top), hex/decimal field elements.
+    /// `prove` reorders it for the circuit.
     pub merkle_path: Vec<String>,
     /// Merkle leaf index for this credential.
     pub merkle_leaf_idx: f64,
@@ -613,28 +593,29 @@ pub struct JsProofRequest {
     /// Absolute path to the app-fetched `witness_gen.json` sidecar for
     /// `witness_gen_path`, decoupled from the CRS `manifest_dir`.
     pub witness_gen_sidecar_path: String,
-    /// Randomness salt — BN254 Fr (hex/decimal).
+    /// Randomness salt — BLS12-381 Fr (hex/decimal).
     pub random: String,
-    /// Hash of the signed user-op payload — BN254 Fr (hex/decimal).
+    /// Hash of the signed user-op payload — BLS12-381 Fr (hex/decimal).
     pub h_sign_user_op: String,
-    /// Anchor polynomial evaluations (length = `config.n - config.k + 1`).
+    /// Anchor polynomial evaluations (length = `n - k + 1` of the bundle).
     pub anchor: Vec<String>,
-    /// Issuer-key Merkle tree root — BN254 Fr (hex/decimal).
+    /// Issuer-key Merkle tree root — BLS12-381 Fr (hex/decimal).
     pub merkle_root: String,
-    /// One entry per JWT credential; length must equal `config.k`.
+    /// One entry per JWT credential; length must equal the bundle's `k`.
     pub credentials: Vec<JsProveCredential>,
 }
 
 /// Output of `prove`: Solidity-compatible proof strings and split public inputs per JWT.
 #[napi(object)]
 pub struct JsProofOutput {
-    /// Solidity-compatible proof strings per proof: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]
+    /// Per proof, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
+    /// A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
     pub proofs: Vec<Vec<String>>,
-    /// Public inputs shared across all JWTs (indices 0,1,2,3,6,7) as decimal strings
+    /// Public inputs shared across all JWTs (indices 0,1,2,3,6,7), each as `0x` + 64 hex digits
     pub shared_inputs: Vec<String>,
-    /// partial_rhs per JWT (index 5) as decimal string
+    /// partial_rhs per JWT (index 5) as `0x` + 64 hex digits
     pub partial_rhs_list: Vec<String>,
-    /// jwt_exp per JWT (index 4) as decimal string
+    /// jwt_exp per JWT (index 4) as `0x` + 64 hex digits
     pub jwt_exp_list: Vec<String>,
     /// Phase timing for benchmarking. Wall-clock, nanosecond-source via
     /// `std::time::Instant`.
@@ -657,11 +638,6 @@ pub struct JsProveTiming {
     /// including load, request conversion, synthesis, proof generation,
     /// and output DTO construction.
     pub total_ms: f64,
-    /// `"wasm"` when the release-provided witness generator drove witness
-    /// synthesis.
-    pub backend: String,
-    /// Proof execution mode used for the returned proof set.
-    pub proof_mode: String,
     /// Peak process RSS observed during the proof phase, in MiB.
     pub proof_peak_rss_mb: Option<f64>,
     /// Peak process RSS increase over the proof phase baseline, in MiB.
@@ -672,29 +648,6 @@ pub struct JsProveTiming {
     pub wasm_call_ms: Option<f64>,
     /// Wall-clock milliseconds spent deserializing the witness bundles.
     pub witness_deserialize_ms: Option<f64>,
-    /// Optional sequential-vs-parallel proof comparison for benchmark runs.
-    pub parallel_comparison: Option<JsParallelProveComparison>,
-}
-
-/// Sequential-vs-parallel proof timing and peak RSS comparison.
-#[napi(object)]
-pub struct JsParallelProveComparison {
-    /// Sequential proof wall-clock milliseconds.
-    pub sequential_prove_ms: f64,
-    /// Sequential proof peak process RSS in MiB.
-    pub sequential_peak_rss_mb: Option<f64>,
-    /// Sequential proof peak process RSS increase in MiB.
-    pub sequential_peak_rss_delta_mb: Option<f64>,
-    /// Parallel proof wall-clock milliseconds.
-    pub parallel_prove_ms: f64,
-    /// Parallel proof peak process RSS in MiB.
-    pub parallel_peak_rss_mb: Option<f64>,
-    /// Parallel proof peak process RSS increase in MiB.
-    pub parallel_peak_rss_delta_mb: Option<f64>,
-    /// `parallel_prove_ms - sequential_prove_ms`.
-    pub prove_ms_delta: f64,
-    /// `parallel_peak_rss_mb - sequential_peak_rss_mb`, when both are available.
-    pub peak_rss_mb_delta: Option<f64>,
 }
 
 /// Detail timing for a cold `prepareProver(manifestDir)` load.
@@ -718,10 +671,6 @@ pub struct JsPrepareProverTiming {
     pub circuit_config_ms: f64,
     /// Time spent checking the optional EVM verifier artifact.
     pub evm_verifier_ms: f64,
-    /// Time spent loading `witness_gen.wasm`.
-    pub witness_gen_wasm_ms: f64,
-    /// Time spent moving artifacts into the cached prepared proving state.
-    pub prepared_ms: f64,
     /// Time spent compiling `witness_gen.wasm` into a cached wasmtime module.
     pub wasm_compile_ms: f64,
 }
@@ -760,21 +709,10 @@ pub fn prepare_prover(
 }
 
 fn proof_output_from_response(result: ProveResponse, timing: JsProveTiming) -> JsProofOutput {
-    let proofs: Vec<Vec<String>> = result
+    let proofs = result
         .proofs
         .iter()
-        .map(|p| {
-            vec![
-                p.a[0].clone(),
-                p.a[1].clone(),
-                p.b[0].clone(),
-                p.b[1].clone(),
-                p.b[2].clone(),
-                p.b[3].clone(),
-                p.c[0].clone(),
-                p.c[1].clone(),
-            ]
-        })
+        .map(zkap_zkp_prover::proof_words)
         .collect();
 
     JsProofOutput {
@@ -798,15 +736,11 @@ fn proof_output_from_response(result: ProveResponse, timing: JsProveTiming) -> J
 /// Loads the manifest-validated CRS bundle from `request.manifest_dir`,
 /// runs witness synthesis inside the release-provided `witness_gen.wasm`,
 /// then routes the synthesized bundles through the
-/// `zkap_service::prove_bundles(..., PreflightMode::VerifyAfter)` façade,
-/// which proves each bundle (rayon-parallel, order-preserving) against
-/// the bundled proving key and prepared matrices and assembles the
-/// canonical `ProveResponse`.
+/// `zkap_zkp_core::prove_bundles` façade, which proves each bundle
+/// (rayon-parallel, order-preserving) against the bundled proving key and
+/// prepared matrices and assembles the canonical `ProveResponse`.
 #[napi]
-pub fn prove(
-    _config: JsCircuitConfig,
-    request: JsProofRequest,
-) -> napi::Result<JsProofOutput, ZkpErrorCode> {
+pub fn prove(request: JsProofRequest) -> napi::Result<JsProofOutput, ZkpErrorCode> {
     let total_start = Instant::now();
     let dir = Path::new(&request.manifest_dir);
     let (prepared, load_ms, _cached, _load_timing) = get_or_load_prepared_artifacts(
@@ -819,23 +753,17 @@ pub fn prove(
     let prove_request = js_proof_request_to_native(request);
 
     let synth_start = Instant::now();
-    let output = synthesize_via_wasm(&prepared.witness_gen_wasm, &prove_request, &prepared.cfg)
-        .map_err(message_err)?;
-    let (bundles, backend, wasm_timing) = (output.bundles, "wasm", Some(output.timing));
+    let output = synthesize_via_wasm(
+        &prepared.witness_gen_wasm,
+        &prove_request,
+        &prepared.bundle.artifact_set.cfg,
+    )
+    .map_err(message_err)?;
+    let (bundles, wasm_timing) = (output.bundles, Some(output.timing));
     let synthesize_ms = elapsed_ms(synth_start);
 
-    // Route the synthesized bundles through the zkap-service façade. The
-    // per-bundle rayon parallelism and `ProveResponse` assembly now live
-    // inside `prove_bundles`; this crate no longer borrows `pk` /
-    // `prepared_arcs` or runs its own prove loop. The seq-vs-parallel
-    // benchmark knob (`COMPARE_PARALLEL_PROVE` / `ZKAP_PROVE_PARALLEL`) is
-    // gone — proving is always façade-parallel — so `parallel_comparison`
-    // is always `None`. The `prove_ms` / peak-RSS fields are filled from
-    // the coarse wall-clock + RSS measure taken around `prove_bundles`;
-    // fine-grained per-proof ar1cs timing is no longer available.
-    let (result, prove_ms, prove_rss) = measure_timed_with_peak_rss(|| {
-        prove_bundles(&prepared.artifact_set, bundles, PreflightMode::VerifyAfter)
-    });
+    let (result, prove_ms, prove_rss) =
+        measure_timed_with_peak_rss(|| prove_bundles(&prepared.bundle.artifact_set, bundles));
     let result: ProveResponse =
         result.map_err(|e| napi::Error::new(classify(&e), format!("prove_bundles: {e}")))?;
 
@@ -847,14 +775,11 @@ pub fn prove(
             synthesize_ms,
             prove_ms,
             total_ms,
-            backend: backend.to_string(),
-            proof_mode: "facade-parallel".to_string(),
             proof_peak_rss_mb: rss_peak_mb(prove_rss),
             proof_peak_rss_delta_mb: rss_delta_mb(prove_rss),
             wasm_instantiate_ms: wasm_timing.as_ref().map(|timing| timing.instantiate_ms),
             wasm_call_ms: wasm_timing.as_ref().map(|timing| timing.call_ms),
             witness_deserialize_ms: wasm_timing.as_ref().map(|timing| timing.deserialize_ms),
-            parallel_comparison: None,
         },
     ))
 }
@@ -866,17 +791,34 @@ pub fn prove(
 /// Inputs for `loadRelease`.
 #[napi(object)]
 pub struct JsLoadReleaseOpts {
-    /// Absolute path to the directory containing zkap-circuit's flat
-    /// prefixed release bundle (e.g. `1-of-1-pk.bin`, `1-of-1-manifest.json`,
-    /// `1-of-1-SHA256SUMS`, `witness_gen.wasm`, …).
+    /// Absolute path to the directory containing the circuit release
+    /// bundle's flat prefixed layout (e.g. `1-of-1-pk.bin`,
+    /// `1-of-1-manifest.json`, `1-of-1-SHA256SUMS`, …). The witness
+    /// generator is not part of it.
     pub release_dir: String,
-    /// Shape of the release to stage. Must be `"1-of-1"` or `"3-of-3"`.
+    /// Shape of the release to stage, e.g. `"1-of-1"` or `"3-of-6"`. Any
+    /// `[A-Za-z0-9._-]` name is accepted; it selects the `<shape>-`
+    /// prefixed artifacts in `releaseDir`.
     pub shape: String,
+    /// Digests that pin the release. With them, `loadRelease` also stages
+    /// the release's `witness_gen.{wasm,json}` and returns their paths.
+    pub expected: Option<JsReleasePins>,
+}
+
+/// Lowercase sha256 hex of two files in `releaseDir`. Every staged artifact
+/// is checked against `<shape>-SHA256SUMS` and `witness_gen.wasm` against
+/// `witness_gen.json`, so these two pin everything `prove` reads.
+#[napi(object)]
+pub struct JsReleasePins {
+    /// sha256 of `<shape>-SHA256SUMS`.
+    pub sums: String,
+    /// sha256 of `witness_gen.json`.
+    pub witness_gen_json: String,
 }
 
 /// Result of `loadRelease`.
 ///
-/// The richer return shape lets `node-harness` learn `circuit_id`,
+/// The richer return shape lets callers read `circuit_id`,
 /// `public_input_names`, and `setup_provenance` directly from
 /// `manifestJson` without re-opening the on-disk manifest.
 #[napi(object)]
@@ -887,15 +829,23 @@ pub struct JsLoadReleaseResult {
     /// Raw per-shape manifest.json text (already SHA-verified by the
     /// loader). Parse with `JSON.parse` on the JS side.
     pub manifest_json: String,
-    /// Echoed shape post-validation (`"1-of-1"` / `"3-of-3"`).
+    /// Echoed shape post-validation (e.g. `"1-of-1"` / `"3-of-6"`).
     pub shape: String,
     /// First 16 hex of SHA256 of the per-shape `<shape>-SHA256SUMS`
     /// (cache key). Stable across re-bakes of the same release.
     pub release_sha: String,
+    /// Staged `witness_gen.wasm`, when `expected` was given. Pass it to
+    /// `prove` / `prepareProver`.
+    pub witness_gen_path: Option<String>,
+    /// Staged `witness_gen.json`, when `expected` was given.
+    pub witness_gen_sidecar_path: Option<String>,
 }
 
-/// Convert zkap-circuit's flat prefixed release bundle into a
-/// SHA-verified unprefixed staged directory under `os.tmpdir()`.
+/// Convert the circuit release bundle's flat prefixed layout into a
+/// SHA-verified unprefixed staged directory. On unix it lives under
+/// `<os.tmpdir()>/zkap-release-<uid>`, which only the current user may open;
+/// a staging root that is not is refused, and a staged directory group or
+/// others may open is staged again.
 ///
 /// Idempotent: a second call with the same `{ releaseDir, shape }`
 /// returns the same `stagedDir` (sub-second warm-cache re-verify).
@@ -904,15 +854,36 @@ pub struct JsLoadReleaseResult {
 /// Errors surface as `napi::Error` whose message starts with
 /// `loadRelease:` followed by the underlying `ReleaseError` display
 /// (e.g. `loadRelease: release artifact pk.bin: expected <a>, got <b>`).
+/// A file that does not match `expected` has `code` `RELEASE_PIN_MISMATCH`.
 #[napi]
-pub fn load_release(opts: JsLoadReleaseOpts) -> napi::Result<JsLoadReleaseResult> {
-    let loaded = zkap_zkp_prover::load_release(Path::new(&opts.release_dir), &opts.shape)
-        .map_err(|e| napi::Error::from_reason(format!("loadRelease: {e}")))?;
+pub fn load_release(opts: JsLoadReleaseOpts) -> napi::Result<JsLoadReleaseResult, ZkpErrorCode> {
+    let pins = opts.expected.map(|p| zkap_zkp_prover::ReleasePins {
+        sums: p.sums,
+        witness_gen_json: p.witness_gen_json,
+    });
+    let loaded =
+        zkap_zkp_prover::load_release(Path::new(&opts.release_dir), &opts.shape, pins.as_ref())
+            .map_err(|e| {
+                let code = match e {
+                    zkap_zkp_prover::ReleaseError::PinMismatch { .. } => {
+                        ZkpErrorCode::ReleasePinMismatch
+                    }
+                    _ => ZkpErrorCode::GenericFailure,
+                };
+                napi::Error::new(code, format!("loadRelease: {e}"))
+            })?;
+    let path = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+    let (witness_gen_path, witness_gen_sidecar_path) = loaded
+        .witness_gen
+        .map(|w| (path(w.wasm), path(w.sidecar)))
+        .unzip();
     Ok(JsLoadReleaseResult {
-        staged_dir: loaded.staged_dir.to_string_lossy().into_owned(),
+        staged_dir: path(loaded.staged_dir),
         manifest_json: loaded.manifest_json,
         shape: loaded.shape,
         release_sha: loaded.release_sha,
+        witness_gen_path,
+        witness_gen_sidecar_path,
     })
 }
 
@@ -929,31 +900,33 @@ pub struct JsVerifyOutput {
     pub all_valid: bool,
 }
 
-/// Verify a batch of proofs produced by `prove` against the
-/// `PreparedVerifyingKey` registered in `manifestDir`'s
-/// `manifest.json` (`pvk.bin`). The function does no synthesize work;
-/// it parses the Solidity-shaped `proofs[i]` (8 hex field strings,
-/// layout `[ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]`), recomposes
-/// the canonical 8-element public-input vector
-/// `[hanchor, h_a, root, h_sign_user_op, jwt_exp[i], partial_rhs[i],
-///   lhs, h_aud_list]` from `proofOutput`, and runs
-/// `zkap_service::verify` (which wraps the bundled prepared verifying
-/// key) against every entry, so this crate never borrows `pvk` directly.
-///
-/// `manifestDir` is the same path used by `prove`. The manifest
-/// SHA gate (`ArtifactSet::load`) is re-applied so a bundle that
-/// was tampered with after prove() still fails here.
-#[napi]
-pub fn verify(manifest_dir: String, proof_output: JsProofOutput) -> napi::Result<JsVerifyOutput> {
-    let dir = Path::new(&manifest_dir);
-    let manifest_bytes = std::fs::read(dir.join("manifest.json"))
-        .map_err(|e| napi::Error::from_reason(format!("read manifest.json: {e}")))?;
-    let manifest: Manifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|e| napi::Error::from_reason(format!("parse manifest.json: {e}")))?;
-    let artifact_set = ArtifactSet::load_unsigned(&manifest, dir)
-        .map_err(|e| napi::Error::from_reason(format!("ArtifactSet::load_unsigned: {e}")))?;
+/// The proof fields of a `prove` output, as `verify` takes them. A full
+/// `prove` output (with `timing`) is accepted as is.
+#[napi(object)]
+pub struct JsVerifyInput {
+    /// Per proof, the 16 on-chain words `prove` returns.
+    pub proofs: Vec<Vec<String>>,
+    /// The 6 shared public inputs, `0x` hex.
+    pub shared_inputs: Vec<String>,
+    /// `partial_rhs` per proof, `0x` hex.
+    pub partial_rhs_list: Vec<String>,
+    /// `jwt_exp` per proof, `0x` hex.
+    pub jwt_exp_list: Vec<String>,
+}
 
+/// Verify a batch of proofs produced by `prove` against `pvk.bin` of the
+/// bundle at `manifestDir`. Every proof word and public input is parsed
+/// first: a non-canonical Fp, a point off the BLS12-381 subgroup, an input
+/// without `0x` or at or above `r`, or an empty batch is an error. The
+/// bundle is loaded once per process and shared with `prove`.
+#[napi]
+pub fn verify(manifest_dir: String, proof_output: JsVerifyInput) -> napi::Result<JsVerifyOutput> {
     let k = proof_output.proofs.len();
+    if k == 0 {
+        return Err(napi::Error::from_reason(
+            "verify: proof_output has no proofs",
+        ));
+    }
     if proof_output.partial_rhs_list.len() != k || proof_output.jwt_exp_list.len() != k {
         return Err(napi::Error::from_reason(format!(
             "proof_output shape mismatch: proofs.len()={k}, partial_rhs_list.len()={}, jwt_exp_list.len()={}",
@@ -961,82 +934,74 @@ pub fn verify(manifest_dir: String, proof_output: JsProofOutput) -> napi::Result
             proof_output.jwt_exp_list.len(),
         )));
     }
-    if proof_output.shared_inputs.len() != 6 {
-        return Err(napi::Error::from_reason(format!(
-            "proof_output.shared_inputs must have 6 entries, got {}",
-            proof_output.shared_inputs.len()
-        )));
-    }
+    let shared: [F; 6] = proof_output
+        .shared_inputs
+        .iter()
+        .map(|s| fr_from_hex(s))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| napi::Error::from_reason(format!("parse shared_inputs: {e}")))?
+        .try_into()
+        .map_err(|v: Vec<F>| {
+            napi::Error::from_reason(format!(
+                "proof_output.shared_inputs must have 6 entries, got {}",
+                v.len()
+            ))
+        })?;
+    let batch = (0..k)
+        .map(|i| {
+            let proof = zkap_zkp_prover::proof_from_words(&proof_output.proofs[i])
+                .map_err(|e| format!("parse proofs[{i}]: {e}"))?;
+            let jwt_exp = fr_from_hex(&proof_output.jwt_exp_list[i])
+                .map_err(|e| format!("parse jwt_exp_list[{i}]: {e}"))?;
+            let partial_rhs = fr_from_hex(&proof_output.partial_rhs_list[i])
+                .map_err(|e| format!("parse partial_rhs_list[{i}]: {e}"))?;
+            let [hanchor, h_a, root, h_sign_user_op, lhs, h_aud_list] = shared;
+            Ok((
+                proof,
+                [
+                    hanchor,
+                    h_a,
+                    root,
+                    h_sign_user_op,
+                    jwt_exp,
+                    partial_rhs,
+                    lhs,
+                    h_aud_list,
+                ],
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map_err(napi::Error::from_reason)?;
 
-    let mut results = Vec::with_capacity(k);
-    for i in 0..k {
-        let proof = parse_proof_strings(&proof_output.proofs[i])
-            .map_err(|e| napi::Error::from_reason(format!("parse proofs[{i}]: {e}")))?;
-        let pub_inputs = canonical_public_inputs(
-            &proof_output.shared_inputs,
-            &proof_output.jwt_exp_list[i],
-            &proof_output.partial_rhs_list[i],
-        )
-        .map_err(|e| napi::Error::from_reason(format!("parse public_inputs[{i}]: {e}")))?;
+    let (bundle, _) = bundle(Path::new(&manifest_dir))?;
 
-        // A verifier-level error (malformed inputs) collapses to `false`
-        // here, matching the pre-migration `unwrap_or(false)` semantics:
-        // the proof simply did not verify against this verifier.
-        let ok = service_verify(&artifact_set, &proof, &pub_inputs).unwrap_or(false);
-        results.push(ok);
-    }
-
+    let results: Vec<bool> = batch
+        .iter()
+        .map(|(proof, inputs)| service_verify(&bundle.artifact_set, proof, inputs).unwrap_or(false))
+        .collect();
     let all_valid = results.iter().all(|x| *x);
     Ok(JsVerifyOutput { results, all_valid })
 }
 
-fn fq_from_hex(s: &str) -> Result<Fq, String> {
-    let stripped = s.strip_prefix("0x").unwrap_or(s);
-    let bytes = hex::decode(stripped).map_err(|e| format!("hex decode {s:?}: {e}"))?;
-    Ok(Fq::from_be_bytes_mod_order(&bytes))
-}
-
+/// One public input from its 0x hex word, as `prove` emits it. A string
+/// without the prefix is rejected rather than read as hex, so a decimal input
+/// cannot pass as a different value. Rejects values >= r, as the on-chain
+/// verifier does (`NonCanonicalInstance`), instead of reducing them mod r.
 fn fr_from_hex(s: &str) -> Result<F, String> {
-    let stripped = s.strip_prefix("0x").unwrap_or(s);
-    let bytes = hex::decode(stripped).map_err(|e| format!("hex decode {s:?}: {e}"))?;
-    Ok(F::from_be_bytes_mod_order(&bytes))
-}
-
-fn parse_proof_strings(p: &[String]) -> Result<Proof<BN254>, String> {
-    if p.len() != 8 {
-        return Err(format!("proof must have 8 field elements, got {}", p.len()));
+    let digits = s
+        .strip_prefix("0x")
+        .ok_or_else(|| format!("public input {s:?} is not a 0x hex word"))?;
+    if digits.len() > 64 {
+        return Err(format!("public input {s:?} exceeds 32 bytes"));
     }
-    // Layout (from JsProofOutput build site): [a0, a1, b0, b1, b2, b3, c0, c1]
-    // where b is [b.x.c1, b.x.c0, b.y.c1, b.y.c0] — matches the Solidity
-    // verifier's pairing-friendly ordering. Recompose Fq2's via
-    // `Fq2::new(c0, c1)`.
-    let a = G1Affine::new_unchecked(fq_from_hex(&p[0])?, fq_from_hex(&p[1])?);
-    let bx = Fq2::new(fq_from_hex(&p[3])?, fq_from_hex(&p[2])?);
-    let by = Fq2::new(fq_from_hex(&p[5])?, fq_from_hex(&p[4])?);
-    let b = G2Affine::new_unchecked(bx, by);
-    let c = G1Affine::new_unchecked(fq_from_hex(&p[6])?, fq_from_hex(&p[7])?);
-    Ok(Proof { a, b, c })
-}
-
-fn canonical_public_inputs(
-    shared: &[String],
-    jwt_exp: &str,
-    partial_rhs: &str,
-) -> Result<Vec<F>, String> {
-    // Shared layout in JsProofOutput.shared_inputs:
-    //   [hanchor(0), h_a(1), root(2), h_sign_user_op(3), lhs(4), h_aud_list(5)]
-    // Canonical 8-element instance layout per `ProveResponse::public_inputs_for`:
-    //   [hanchor, h_a, root, h_sign_user_op, jwt_exp[i], partial_rhs[i], lhs, h_aud_list]
-    Ok(vec![
-        fr_from_hex(&shared[0])?,
-        fr_from_hex(&shared[1])?,
-        fr_from_hex(&shared[2])?,
-        fr_from_hex(&shared[3])?,
-        fr_from_hex(jwt_exp)?,
-        fr_from_hex(partial_rhs)?,
-        fr_from_hex(&shared[4])?,
-        fr_from_hex(&shared[5])?,
-    ])
+    let mut be = [0u8; 32];
+    hex::decode_to_slice(format!("{digits:0>64}"), &mut be)
+        .map_err(|e| format!("public input {s:?}: {e}"))?;
+    let fr = F::from_be_bytes_mod_order(&be);
+    if fr.into_bigint().to_bytes_be() != be {
+        return Err(format!("public input {s:?} is not a canonical Fr (>= r)"));
+    }
+    Ok(fr)
 }
 
 /// Run `synthesize_witness` inside a wasmtime instance hosting
@@ -1148,8 +1113,7 @@ fn synthesize_via_wasm(
         .map_err(|e| format!("memory.read(out): {e}"))?;
 
     let deserialize_start = Instant::now();
-    let bundles = Vec::<WitnessBundle>::deserialize_uncompressed(&mut &out[..])
-        .map_err(|e| format!("WitnessBundle CanonicalDeserialize: {e}"))?;
+    let bundles = zkap_zkp_prover::decode_witness_bundles(&out)?;
     let deserialize_ms = elapsed_ms(deserialize_start);
 
     Ok(WasmSynthesizeOutput {

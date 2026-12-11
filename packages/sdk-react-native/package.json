@@ -1,7 +1,7 @@
 {
   "name": "@baerae/zkap-zkp-react-native",
   "version": "0.1.14",
-  "description": "React Native SDK for zkap-zkp — on-device ZK proving with Groth16 (BN254) and Poseidon hash.",
+  "description": "React Native SDK for zkap-zkp — on-device ZK proving with Groth16 (BLS12-381) and Poseidon hash.",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "source": "./src/index.ts",

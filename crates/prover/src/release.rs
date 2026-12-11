@@ -1,7 +1,7 @@
-//! Release loader — converts zkap-circuit's flat prefixed release bundle
+//! Release loader — converts the circuit release bundle's flat prefixed layout
 //! (`<shape>-pk.bin`, `<shape>-manifest.json`, …) into a SHA-verified
-//! unprefixed staged directory under `std::env::temp_dir()` that
-//! `ArtifactSet::load_unsigned` can consume directly via `manifest_dir`.
+//! unprefixed staged directory that `ArtifactSet::load` can consume
+//! directly via `manifest_dir`.
 //!
 //! The loader is **CRS-only**: it stages the 7 per-shape CRS artifacts and
 //! nothing else. `witness_gen.wasm` is distributed independently of the CRS
@@ -9,7 +9,7 @@
 //!
 //! ## Layout
 //!
-//! Source (per `release_dir`, written by zkap-circuit):
+//! Source (per `release_dir`, as the circuit release publishes it):
 //!
 //! ```text
 //! <release_dir>/
@@ -21,15 +21,17 @@
 //!   1-of-1-Groth16Verifier.sol
 //!   1-of-1-config.json
 //!   1-of-1-SHA256SUMS          # entries: 7 unprefixed names
-//!   3-of-3-* (same set)
+//!   3-of-6-* (same set)
 //!   SHA256SUMS                 # top-level (prefixed names)
 //!   generate_hash, generate_setup       # CLI binaries — NOT staged
 //! ```
 //!
-//! Staged (under `os.tmpdir()`):
+//! Staged, on unix under a directory only the current user can open
+//! (`<tmp>/zkap-release-<uid>/`, mode 0700, refused if another user owns it
+//! or group or others may open it), elsewhere under `<tmp>/`:
 //!
 //! ```text
-//! <tmp>/zkap-release-<release_sha>-<shape>/
+//! zkap-release-<release_sha>-<shape>/
 //!   manifest.json
 //!   circuit.ar1cs
 //!   pk.bin
@@ -37,13 +39,16 @@
 //!   pvk.bin
 //!   Groth16Verifier.sol
 //!   config.json
+//!   witness_gen.<sha256 of witness_gen.json>/   # pinned loads only
+//!     witness_gen.wasm
+//!     witness_gen.json
 //! ```
 //!
 //! ## Cache key
 //!
 //! `release_sha` is the first 16 hex of SHA256 of the **per-shape**
 //! `<shape>-SHA256SUMS` (NOT the top-level `SHA256SUMS`). Choosing
-//! per-shape ensures re-baking 1-of-1 never busts the 3-of-3 cache and
+//! per-shape ensures re-baking 1-of-1 never busts the 3-of-6 cache and
 //! vice versa.
 //!
 //! ## Concurrency
@@ -53,6 +58,7 @@
 //! into `<staged_dir>.tmp` and atomic-renames into place after full SHA
 //! validation. A SIGKILL'd worker holding the lock releases it via OS
 //! advisory-lock semantics — hand-rolled `O_EXCL` would leak the lock.
+//! A staged directory that group or others may open is not reused.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -61,7 +67,7 @@ use std::path::{Path, PathBuf};
 
 use fs2::FileExt;
 use sha2::{Digest, Sha256};
-use zkap_service::WitnessGenSidecar;
+use zkap_zkp_core::WitnessGenSidecar;
 
 use crate::error::ReleaseError;
 
@@ -69,13 +75,13 @@ use crate::error::ReleaseError;
 #[derive(Debug, Clone)]
 pub struct LoadedRelease {
     /// Absolute path to the unprefixed staged bundle directory. Suitable
-    /// for `ArtifactSet::load_unsigned(&manifest, staged_dir)`.
+    /// for `ArtifactSet::load(&manifest, staged_dir)`.
     pub staged_dir: PathBuf,
     /// First 16 hex chars of SHA256 of the per-shape `<shape>-SHA256SUMS`
     /// file. Used as the cache-key segment so re-baking one shape does
     /// not bust the other's cache.
     pub release_sha: String,
-    /// Echo of the input `shape` post-validation (`"1-of-1"` / `"3-of-3"`).
+    /// Echo of the input `shape` post-validation (`"1-of-1"` / `"3-of-6"`).
     pub shape: String,
     /// Raw JSON text of the per-shape `manifest.json` — already
     /// SHA-verified by this loader. Callers can `serde_json::from_str`
@@ -87,6 +93,32 @@ pub struct LoadedRelease {
     /// `crs_ar1cs_blake3` to gate an independently-distributed
     /// `witness_gen.wasm` against the loaded CRS shape.
     pub ar1cs_blake3: String,
+    /// The release's witness generator, staged inside the bundle. Present
+    /// when the release was loaded with [`ReleasePins`].
+    pub witness_gen: Option<StagedWitnessGen>,
+}
+
+/// Digests that pin a release: lowercase sha256 hex of its
+/// `<shape>-SHA256SUMS` and of its `witness_gen.json`. Every staged artifact
+/// is checked against the first, `witness_gen.wasm` against the second, so
+/// the two pin everything the prover reads.
+#[derive(Debug, Clone)]
+pub struct ReleasePins {
+    /// sha256 of `<release_dir>/<shape>-SHA256SUMS`.
+    pub sums: String,
+    /// sha256 of `<release_dir>/witness_gen.json`.
+    pub witness_gen_json: String,
+}
+
+/// Staged copies of a release's `witness_gen.wasm` and `witness_gen.json`,
+/// in a directory of the staged bundle named for the sidecar's sha256, so
+/// releases that share CRS sums but not a witness generator never share files.
+#[derive(Debug, Clone)]
+pub struct StagedWitnessGen {
+    /// `<staged_dir>/witness_gen.<sha256>/witness_gen.wasm`.
+    pub wasm: PathBuf,
+    /// `<staged_dir>/witness_gen.<sha256>/witness_gen.json`.
+    pub sidecar: PathBuf,
 }
 
 /// Unprefixed artifact names listed in the per-shape `<shape>-SHA256SUMS`.
@@ -102,8 +134,8 @@ const PER_SHAPE_ARTIFACTS: &[&str] = &[
     "config.json",
 ];
 
-/// Load a zkap-circuit release bundle into a SHA-verified unprefixed
-/// staged directory.
+/// Load a circuit release bundle into a SHA-verified unprefixed staged
+/// directory.
 ///
 /// See the [module-level docs](self) for layout, cache-key, and
 /// concurrency semantics.
@@ -114,8 +146,74 @@ const PER_SHAPE_ARTIFACTS: &[&str] = &[
 /// only constraint is a `[A-Za-z0-9._-]` charset check that keeps `shape` from
 /// injecting path separators into the `<shape>-<artifact>` file names; an
 /// unknown-but-well-formed shape simply fails later as a missing artifact.
-pub fn load_release(release_dir: &Path, shape: &str) -> Result<LoadedRelease, ReleaseError> {
-    if shape.is_empty() || !shape.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
+///
+/// With `pins`, `<shape>-SHA256SUMS` and `witness_gen.json` must hash to
+/// them ([`ReleaseError::PinMismatch`] otherwise), and the witness generator
+/// is staged too, its wasm checked against the sidecar's sha256 and the
+/// sidecar against the bundle's `ar1cs_blake3`.
+pub fn load_release(
+    release_dir: &Path,
+    shape: &str,
+    pins: Option<&ReleasePins>,
+) -> Result<LoadedRelease, ReleaseError> {
+    load_release_in(&staging_root(), release_dir, shape, pins)
+}
+
+fn check_pin(file: &str, bytes: &[u8], pin: &str) -> Result<(), ReleaseError> {
+    let actual = hex::encode(Sha256::digest(bytes));
+    if actual != pin.to_ascii_lowercase() {
+        return Err(ReleaseError::PinMismatch {
+            file: file.to_string(),
+            expected: pin.to_string(),
+            actual,
+        });
+    }
+    Ok(())
+}
+
+fn staging_root() -> PathBuf {
+    #[cfg(unix)]
+    {
+        let uid = rustix::process::geteuid().as_raw();
+        std::env::temp_dir().join(format!("zkap-release-{uid}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir()
+    }
+}
+
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+#[cfg(unix)]
+fn is_private(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    !meta.file_type().is_symlink()
+        && meta.uid() == rustix::process::geteuid().as_raw()
+        && meta.mode() & 0o077 == 0
+}
+
+#[cfg(not(unix))]
+fn is_private(_: &fs::Metadata) -> bool {
+    true
+}
+
+fn load_release_in(
+    root: &Path,
+    release_dir: &Path,
+    shape: &str,
+    pins: Option<&ReleasePins>,
+) -> Result<LoadedRelease, ReleaseError> {
+    if shape.is_empty()
+        || !shape
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
         return Err(ReleaseError::UnknownShape(shape.to_string()));
     }
 
@@ -128,6 +226,13 @@ pub fn load_release(release_dir: &Path, shape: &str) -> Result<LoadedRelease, Re
             ReleaseError::IoError(e)
         }
     })?;
+    if let Some(pins) = pins {
+        check_pin(
+            &format!("{shape}-SHA256SUMS"),
+            sums_text.as_bytes(),
+            &pins.sums,
+        )?;
+    }
     let expected_shas = parse_sha256sums(&sums_text)?;
     // SUMS rows may be keyed by the unprefixed staging name or the
     // `<shape>-<name>` form; strip the `<shape>-` prefix so both match the
@@ -151,36 +256,46 @@ pub fn load_release(release_dir: &Path, shape: &str) -> Result<LoadedRelease, Re
         hex::encode(digest).chars().take(16).collect::<String>()
     };
 
-    // ── Step 2: derive the cache paths. ──────────────────────────────────
-    let cache_root = std::env::temp_dir();
-    let staged_dir = cache_root.join(format!("zkap-release-{release_sha}-{shape}"));
+    match create_private_dir(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(root)?;
+            if !(meta.is_dir() && is_private(&meta)) {
+                return Err(ReleaseError::UnsafeStagingDir(root.display().to_string()));
+            }
+        }
+        other => other?,
+    }
+    let staged_dir = root.join(format!("zkap-release-{release_sha}-{shape}"));
     let lock_path = staged_dir.with_extension("lock");
     let tmp_dir = staged_dir.with_extension("tmp");
 
-    // ── Step 3: acquire exclusive advisory lock. ─────────────────────────
+    // ── Step 2: acquire exclusive advisory lock. ─────────────────────────
     // fs2::FileExt::lock_exclusive is mandatory — hand-rolled O_EXCL
     // would leak the lock on SIGKILL'd workers.
-    if let Some(parent) = lock_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let lock_file = File::options()
+    let mut lock_options = File::options();
+    lock_options
         .read(true)
         .write(true)
         .create(true)
-        .truncate(false)
+        .truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut lock_options, 0o600);
+    let lock_file = lock_options
         .open(&lock_path)
         .map_err(|e| ReleaseError::LockFailure(format!("open {}: {e}", lock_path.display())))?;
+    if !is_private(&lock_file.metadata()?) {
+        return Err(ReleaseError::UnsafeStagingDir(
+            lock_path.display().to_string(),
+        ));
+    }
     lock_file
         .lock_exclusive()
         .map_err(|e| ReleaseError::LockFailure(format!("lock {}: {e}", lock_path.display())))?;
 
-    // ── Step 4: idempotent fast path or cold stage. ──────────────────────
-    let outcome = (|| -> Result<String, ReleaseError> {
-        // Warm path: stage dir exists and contains manifest.json. Re-verify
-        // every artifact against the per-shape sums + manifest. If any
-        // SHA disagrees, fall through to cold staging — the cache is
-        // corrupt or stale.
-        if staged_dir.join("manifest.json").exists() {
+    // ── Step 3: idempotent fast path or cold stage. ──────────────────────
+    let staged = (|| -> Result<String, ReleaseError> {
+        let private = fs::symlink_metadata(&staged_dir).is_ok_and(|m| m.is_dir() && is_private(&m));
+        if private && staged_dir.join("manifest.json").exists() {
             match verify_existing_stage(&staged_dir, &expected_shas) {
                 Ok(manifest_json) => return Ok(manifest_json),
                 Err(ReleaseError::IntegrityFailure { .. })
@@ -195,12 +310,20 @@ pub fn load_release(release_dir: &Path, shape: &str) -> Result<LoadedRelease, Re
 
         stage_cold(release_dir, shape, &tmp_dir, &staged_dir, &expected_shas)
     })();
+    let outcome = staged.and_then(|manifest_json| {
+        let ar1cs_blake3 = extract_ar1cs_blake3(&manifest_json)?;
+        let witness_gen = pins
+            .map(|p| {
+                stage_witness_gen(release_dir, &staged_dir, &p.witness_gen_json, &ar1cs_blake3)
+            })
+            .transpose()?;
+        Ok((manifest_json, ar1cs_blake3, witness_gen))
+    });
 
     // Release the advisory lock regardless of outcome.
     let _ = FileExt::unlock(&lock_file);
 
-    let manifest_json = outcome?;
-    let ar1cs_blake3 = extract_ar1cs_blake3(&manifest_json)?;
+    let (manifest_json, ar1cs_blake3, witness_gen) = outcome?;
 
     Ok(LoadedRelease {
         staged_dir,
@@ -208,7 +331,62 @@ pub fn load_release(release_dir: &Path, shape: &str) -> Result<LoadedRelease, Re
         shape: shape.to_string(),
         manifest_json,
         ar1cs_blake3,
+        witness_gen,
     })
+}
+
+fn stage_witness_gen(
+    release_dir: &Path,
+    staged_dir: &Path,
+    json_pin: &str,
+    ar1cs_blake3: &str,
+) -> Result<StagedWitnessGen, ReleaseError> {
+    let json_src = release_dir.join("witness_gen.json");
+    let json = fs::read(&json_src).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            ReleaseError::MissingArtifact(format!("{}", json_src.display()))
+        } else {
+            ReleaseError::IoError(e)
+        }
+    })?;
+    check_pin("witness_gen.json", &json, json_pin)?;
+    let sidecar = WitnessGenSidecar::from_json(&json)?;
+    sidecar.require_compatible(ar1cs_blake3)?;
+
+    let name = format!("witness_gen.{}", hex::encode(Sha256::digest(&json)));
+    let dir = staged_dir.join(&name);
+    let staged = StagedWitnessGen {
+        wasm: dir.join("witness_gen.wasm"),
+        sidecar: dir.join("witness_gen.json"),
+    };
+    let current = fs::read(&staged.sidecar).is_ok_and(|b| b == json)
+        && sha256_file(&staged.wasm).is_ok_and(|sha| sha == sidecar.sha256);
+    if current {
+        return Ok(staged);
+    }
+    let tmp = staged_dir.join(format!("{name}.tmp"));
+    if fs::symlink_metadata(&tmp).is_ok() {
+        fs::remove_dir_all(&tmp)?;
+    }
+    create_private_dir(&tmp)?;
+    let actual = copy_and_hash(
+        &release_dir.join("witness_gen.wasm"),
+        &tmp.join("witness_gen.wasm"),
+    )?;
+    if actual != sidecar.sha256 {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(zkap_zkp_core::SidecarError::ShaMismatch {
+            expected: sidecar.sha256,
+            actual,
+        }
+        .into());
+    }
+    fs::write(tmp.join("witness_gen.json"), &json)?;
+    if fs::symlink_metadata(&dir).is_ok() {
+        fs::remove_dir_all(&dir)?;
+    }
+    fs::rename(&tmp, &dir)?;
+    Ok(staged)
 }
 
 /// Pull the CRS shape identity (`ar1cs_blake3`) out of the per-shape
@@ -362,10 +540,10 @@ fn stage_cold(
     expected_shas: &HashMap<String, String>,
 ) -> Result<String, ReleaseError> {
     // Wipe any half-staged leftovers from a prior crashed run.
-    if tmp_dir.exists() {
+    if fs::symlink_metadata(tmp_dir).is_ok() {
         fs::remove_dir_all(tmp_dir)?;
     }
-    fs::create_dir_all(tmp_dir)?;
+    create_private_dir(tmp_dir)?;
 
     // Stage every per-shape artifact. We copy + hash in one pass.
     for name in PER_SHAPE_ARTIFACTS {
@@ -396,9 +574,7 @@ fn stage_cold(
     let manifest_text = fs::read_to_string(tmp_dir.join("manifest.json"))?;
 
     // The lock serializes all writers for this cache key, so any existing
-    // final directory here is stale or incomplete. Replace it with the
-    // fully verified tmp dir.
-    if staged_dir.exists() {
+    if fs::symlink_metadata(staged_dir).is_ok() {
         fs::remove_dir_all(staged_dir)?;
     }
     fs::rename(tmp_dir, staged_dir).map_err(|e| {
@@ -533,7 +709,7 @@ mod tests {
         // to file access and fails only as a missing artifact. k-of-n is a
         // bundle selector, not an allowlist.
         let dir = scratch_dir();
-        let err = load_release(&dir, "5-of-9").unwrap_err();
+        let err = load_release(&dir, "5-of-9", None).unwrap_err();
         assert!(
             matches!(err, ReleaseError::MissingArtifact(_)),
             "arbitrary shape must reach FS, got {err:?}"
@@ -545,7 +721,10 @@ mod tests {
         let dir = scratch_dir();
         for bad in ["../evil", "a/b", ""] {
             assert!(
-                matches!(load_release(&dir, bad), Err(ReleaseError::UnknownShape(_))),
+                matches!(
+                    load_release(&dir, bad, None),
+                    Err(ReleaseError::UnknownShape(_))
+                ),
                 "shape {bad:?} must be rejected by the charset guard"
             );
         }
@@ -556,15 +735,15 @@ mod tests {
         // Rows keyed by the `<shape>-<name>` form must still verify.
         let dir = scratch_dir();
         write_release_fixture(&dir, "3-of-6", true);
-        let loaded = load_release(&dir, "3-of-6").unwrap();
+        let loaded = load_release(&dir, "3-of-6", None).unwrap();
         assert_eq!(loaded.ar1cs_blake3, BLAKE3_KNOWN);
     }
 
     #[test]
     fn load_release_accepts_unprefixed_sums_rows() {
         let dir = scratch_dir();
-        write_release_fixture(&dir, "3-of-3", false);
-        let loaded = load_release(&dir, "3-of-3").unwrap();
+        write_release_fixture(&dir, "3-of-6", false);
+        let loaded = load_release(&dir, "3-of-6", None).unwrap();
         assert_eq!(loaded.ar1cs_blake3, BLAKE3_KNOWN);
     }
 
@@ -626,5 +805,139 @@ mod tests {
         assert!(matches!(err, ReleaseError::Sidecar(_)), "got {err:?}");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_staging_root_others_can_open() {
+        let dir = scratch_dir();
+        write_release_fixture(&dir, "1-of-1", false);
+        let root = scratch_dir();
+        set_mode(&root, 0o777);
+        let err = load_release_in(&root, &dir, "1-of-1", None).unwrap_err();
+        assert!(matches!(err, ReleaseError::UnsafeStagingDir(_)), "{err:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restages_a_staged_dir_others_can_open() {
+        let dir = scratch_dir();
+        write_release_fixture(&dir, "1-of-1", false);
+        let root = scratch_dir().join("root");
+        let first = load_release_in(&root, &dir, "1-of-1", None).unwrap();
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(&first.staged_dir), 0o700);
+
+        set_mode(&first.staged_dir, 0o755);
+        let again = load_release_in(&root, &dir, "1-of-1", None).unwrap();
+        assert_eq!(again.staged_dir, first.staged_dir);
+        assert_eq!(mode(&again.staged_dir), 0o700);
+    }
+
+    fn pinned_release(dir: &Path) -> ReleasePins {
+        pinned_release_with(dir, b"synthetic witness_gen bytes")
+    }
+
+    fn pinned_release_with(dir: &Path, wasm: &[u8]) -> ReleasePins {
+        write_release_fixture(dir, "1-of-1", false);
+        let (_, sidecar) = write_fixture(dir, wasm, &sha256_hex(wasm), &[BLAKE3_KNOWN]);
+        ReleasePins {
+            sums: sha256_hex(&fs::read(dir.join("1-of-1-SHA256SUMS")).unwrap()),
+            witness_gen_json: sha256_hex(&fs::read(sidecar).unwrap()),
+        }
+    }
+
+    #[test]
+    fn pinned_release_stages_its_witness_generator() {
+        let dir = scratch_dir();
+        let pins = pinned_release(&dir);
+        let root = scratch_dir().join("root");
+        let loaded = load_release_in(&root, &dir, "1-of-1", Some(&pins)).unwrap();
+        let staged = loaded.witness_gen.unwrap();
+        assert!(staged.wasm.starts_with(&loaded.staged_dir));
+        assert_eq!(
+            fs::read(&staged.sidecar).unwrap(),
+            fs::read(dir.join("witness_gen.json")).unwrap()
+        );
+        load_witness_gen(&staged.wasm, &staged.sidecar, &loaded.ar1cs_blake3).unwrap();
+
+        let again = load_release_in(&root, &dir, "1-of-1", Some(&pins)).unwrap();
+        assert_eq!(again.witness_gen.unwrap().wasm, staged.wasm);
+    }
+
+    #[test]
+    fn releases_with_the_same_sums_keep_their_own_witness_generators() {
+        let root = scratch_dir().join("root");
+        let releases: Vec<(PathBuf, ReleasePins)> = [b"generator one".as_slice(), b"generator two"]
+            .into_iter()
+            .map(|wasm| {
+                let dir = scratch_dir();
+                let pins = pinned_release_with(&dir, wasm);
+                (dir, pins)
+            })
+            .collect();
+        assert_eq!(releases[0].1.sums, releases[1].1.sums);
+        let staged: Vec<StagedWitnessGen> = releases
+            .iter()
+            .map(|(dir, pins)| {
+                load_release_in(&root, dir, "1-of-1", Some(pins))
+                    .unwrap()
+                    .witness_gen
+                    .unwrap()
+            })
+            .collect();
+        for ((dir, pins), staged) in releases.iter().zip(&staged) {
+            assert_eq!(
+                sha256_hex(&fs::read(&staged.sidecar).unwrap()),
+                pins.witness_gen_json
+            );
+            assert_eq!(
+                fs::read(&staged.wasm).unwrap(),
+                fs::read(dir.join("witness_gen.wasm")).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn a_release_that_does_not_match_its_pins_is_refused() {
+        let dir = scratch_dir();
+        let pins = pinned_release(&dir);
+        let root = scratch_dir().join("root");
+        let other = "0".repeat(64);
+        for wrong in [
+            ReleasePins {
+                sums: other.clone(),
+                ..pins.clone()
+            },
+            ReleasePins {
+                witness_gen_json: other.clone(),
+                ..pins.clone()
+            },
+        ] {
+            let err = load_release_in(&root, &dir, "1-of-1", Some(&wrong)).unwrap_err();
+            assert!(matches!(err, ReleaseError::PinMismatch { .. }), "{err:?}");
+        }
+    }
+
+    #[test]
+    fn a_wasm_that_does_not_match_its_pinned_sidecar_is_refused() {
+        let dir = scratch_dir();
+        let pins = pinned_release(&dir);
+        fs::write(dir.join("witness_gen.wasm"), b"other bytes").unwrap();
+        let root = scratch_dir().join("root");
+        let err = load_release_in(&root, &dir, "1-of-1", Some(&pins)).unwrap_err();
+        assert!(matches!(err, ReleaseError::Sidecar(_)), "{err:?}");
     }
 }
