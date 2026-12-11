@@ -58,12 +58,13 @@ import { loadRelease, prove } from '@baerae/zkap-zkp-node';
 const release = loadRelease({
   releaseDir: '/path/to/flat-release',
   shape: '3-of-6',
+  expected: { sums: '<sha256 of 3-of-6-SHA256SUMS>', witnessGenJson: '<sha256 of witness_gen.json>' },
 });
 const result = prove({
   ...request,
   manifestDir: release.stagedDir,
-  witnessGenPath: '/path/to/witness_gen.wasm',
-  witnessGenSidecarPath: '/path/to/witness_gen.json',
+  witnessGenPath: release.witnessGenPath!,
+  witnessGenSidecarPath: release.witnessGenSidecarPath!,
 });
 ```
 
@@ -93,7 +94,12 @@ import { generateHash, generateAnchor, prove } from '@baerae/zkap-zkp-react-nati
 const hash = await generateHash(['0x1', '0x2']);
 
 // Proving expects an app-accessible manifest directory containing the CRS bundle.
-const result = await prove({ ...request, manifest_dir: manifestDir });
+const result = await prove({
+  ...request,
+  manifest_dir: manifestDir,
+  witness_gen_path: witnessGenPath,
+  witness_gen_sidecar_path: witnessGenSidecarPath,
+});
 ```
 
 > Native binaries (iOS XCFramework, Android `.so`) are bundled in the package.
@@ -102,8 +108,9 @@ See the [React Native Guide](docs/REACT_NATIVE_GUIDE.md) for full setup instruct
 
 ## Naming Conventions
 
-Node.js and WASM take **camelCase** config fields. The React Native package
-keeps its historical snake_case shape.
+Node.js and WASM take **camelCase** config fields and return camelCase
+results. The React Native package keeps its historical snake_case config and
+result shape (for example `h_aud_list`, `shared_inputs`).
 
 | Node.js / WASM | React Native |
 |-----------------|--------------|
@@ -134,8 +141,11 @@ directory, and stage it with `loadRelease({ releaseDir, shape })`:
 
 `loadRelease()` returns `{ stagedDir, manifestJson, shape, releaseSha }`. Pass
 `stagedDir` as `manifestDir`. The witness generator (`witness_gen.wasm` + its
-`witness_gen.json` sidecar) is distributed separately; pass its local paths to
-`prove()`.
+`witness_gen.json` sidecar) is distributed separately, and `prove()` requires
+both paths. To pin the release, put the two files in `releaseDir` and call
+`loadRelease({ releaseDir, shape, expected })`: it checks them, stages them and
+also returns `witnessGenPath` and `witnessGenSidecarPath`. Pass those returned
+paths to `prove()`.
 
 ## Documentation
 

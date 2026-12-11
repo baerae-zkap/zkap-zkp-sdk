@@ -34,8 +34,9 @@ and React Native code imports its runtime package directly.
 
 ## Naming Conventions
 
-Node.js and WASM take **camelCase** config fields. The React Native package
-keeps its historical snake_case input shape.
+Node.js and WASM take **camelCase** config fields and return camelCase
+results. The React Native package keeps its historical snake_case config and
+result shape (`aud_hashes`, `h_aud_list`, `shared_inputs`, ...).
 
 | Node.js / WASM | React Native |
 |-----------------|--------------|
@@ -48,7 +49,8 @@ keeps its historical snake_case input shape.
 All other field names (`n`, `k`, `claims`) are identical across platforms.
 
 The `config.json` that ships in the circuit release bundle uses snake_case
-fields. On Node.js, use `loadCircuitConfig(manifestDir)` after `loadRelease()`
+fields. On Node.js, use `loadCircuitConfig(manifestDir)` from
+`@baerae/zkap-zkp/node` after `loadRelease()`
 instead of duplicating config constants in application code.
 
 ---
@@ -139,7 +141,7 @@ Compute a Poseidon hash of one or more field-element strings.
 import { generateHash } from '@baerae/zkap-zkp/node';
 
 const hash = await generateHash(['0x1', '0x2', '0x3']);
-// => '0x2b7e15...'
+// => '0x69067fa7b980b2339b080ff53d2df588f3f0b3ecc0e6c091cc96c3d7648616f4'
 ```
 
 ### WASM
@@ -174,6 +176,8 @@ Compute per-audience Poseidon hashes and a combined audience-list hash. Used to 
 | `audHashes` | `string[]` | Per-slot hash (including padding slots, total = `numAudienceLimit`) |
 | `hAudList` | `string` | Combined audience-list hash (`0x`-prefixed hex) |
 
+React Native returns the same fields as `aud_hashes` and `h_aud_list`.
+
 ### Node.js
 
 ```typescript
@@ -199,8 +203,8 @@ const result = generateAudHash(config, ['client-a', 'client-b']);
 import { generateAudHash } from '@baerae/zkap-zkp-react-native';
 
 const result = await generateAudHash(config, ['client-a', 'client-b']);
-console.log(result.hAudList);    // '0x...'
-console.log(result.audHashes);   // ['0x...', '0x...', ...]
+console.log(result.h_aud_list);  // '0x...'
+console.log(result.aud_hashes);  // ['0x...', '0x...', ...]
 ```
 
 ---
@@ -319,11 +323,14 @@ directory only the current user may open.
 
 To pin the release, pass `expected` with the lowercase sha256 hex of
 `<releaseDir>/<shape>-SHA256SUMS` and of `<releaseDir>/witness_gen.json`.
+Place `witness_gen.wasm` and `witness_gen.json` in `releaseDir` as well.
 `loadRelease` then checks both files in the read it uses, stages
-`witness_gen.{wasm,json}` beside the bundle (the wasm checked against the
-sidecar's sha256, the sidecar against the bundle's `ar1cs_blake3`) and returns
-their paths. Every file `prove()` reads is then covered by the two pins, as
-long as you pass the returned witness paths. A file that does not match throws
+`witness_gen.{wasm,json}` (the wasm checked against the sidecar's sha256, the
+sidecar against the bundle's `ar1cs_blake3`) and returns their paths. Pass
+`witnessGenPath` and `witnessGenSidecarPath` from the result to `prove()` and
+`prepareProver()`; do not build them from `stagedDir`. Every file `prove()`
+reads is then covered by the two pins, as long as you pass the returned
+witness paths. A file that does not match throws
 with `code` `RELEASE_PIN_MISMATCH`.
 
 | Field | Type | Description |
@@ -388,6 +395,11 @@ Requires a manifest-backed CRS/proving bundle on disk.
 | `sharedInputs` | `string[]` | Public inputs shared across all JWTs, each `0x` + 64 hex digits |
 | `partialRhsList` | `string[]` | `partial_rhs` per JWT, `0x` + 64 hex digits |
 | `jwtExpList` | `string[]` | `jwt_exp` per JWT, `0x` + 64 hex digits |
+| `timing` | `JsProveTiming` | Phase timing in milliseconds (Node.js only) |
+
+React Native returns `proofs`, `shared_inputs`, `partial_rhs_list` and
+`jwt_exp_list`, and takes the request in snake_case (`manifest_dir`,
+`witness_gen_path`, ...).
 
 ### Node.js
 
@@ -415,16 +427,35 @@ console.log(result.sharedInputs);  // Shared public inputs
 import { prove } from '@baerae/zkap-zkp-react-native';
 
 const result = await prove({
-  manifestDir: '/path/to/bundle',
-  witnessGenPath: '/path/to/witness_gen.wasm',
-  witnessGenSidecarPath: '/path/to/witness_gen.json',
+  manifest_dir: '/path/to/bundle',
+  witness_gen_path: '/path/to/witness_gen.wasm',
+  witness_gen_sidecar_path: '/path/to/witness_gen.json',
   credentials: [...],
-  merkleRoot: '...',
+  merkle_root: '...',
   anchor: anchor.evaluations,
-  hSignUserOp: '...',
+  h_sign_user_op: '...',
   random: '...',
 });
+console.log(result.shared_inputs);
 ```
+
+---
+
+## verify
+
+Groth16-verify proofs from `prove` against the bundle's `pvk.bin`. Node.js only.
+
+```typescript
+import { verify } from '@baerae/zkap-zkp/node';
+
+const { proofs, sharedInputs, partialRhsList, jwtExpList } = result;
+const { results, allValid } = await verify(manifestDir, { proofs, sharedInputs, partialRhsList, jwtExpList });
+```
+
+Every proof word and public input is parsed before the bundle is loaded: an
+empty batch, a non-canonical Fp, a point outside the BLS12-381 subgroup, or a
+public input without `0x` or at or above `r` throws. The bundle is loaded once
+per process and shared with `prove`.
 
 ---
 

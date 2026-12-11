@@ -13,8 +13,13 @@ synchronous. Both expose the hash helpers, `loadRelease`, `loadCircuitConfig`,
 ```ts
 import { loadRelease, prove } from '@baerae/zkap-zkp/node'
 
-const release = await loadRelease({ releaseDir: '/path/to/flat-release', shape: '3-of-6' })
-const proof = await prove({ ...request, manifestDir: release.stagedDir, witnessGenPath, witnessGenSidecarPath })
+const release = await loadRelease({ releaseDir: '/path/to/flat-release', shape: '3-of-6', expected })
+const proof = await prove({
+  ...request,
+  manifestDir: release.stagedDir,
+  witnessGenPath: release.witnessGenPath!,
+  witnessGenSidecarPath: release.witnessGenSidecarPath!,
+})
 ```
 
 ```ts

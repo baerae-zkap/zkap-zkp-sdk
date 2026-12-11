@@ -60,7 +60,8 @@ All functions are **async** (they bridge to native Rust code via UniFFI).
 | `generateAudHash` | Yes | Audience hash for proof binding |
 | `generateLeafHash` | Yes | Merkle leaf hash (issuer + RSA key) |
 | `generateAnchor` | Yes | Threshold anchor from credential secrets |
-| `prove` | Yes | Groth16 proof generation (requires PK) |
+| `deriveSelector` | Yes | Anchor slot selector from `k` secrets |
+| `prove` | No | Groth16 proof generation (reads the circuit config from the bundle) |
 
 For full type signatures, see the [API Reference](API_REFERENCE.md).
 
@@ -129,7 +130,9 @@ is responsible for placing a validated bundle in app-accessible storage:
 
 1. Serve or bundle a complete circuit release from a trusted source.
 2. Copy/stage the unprefixed manifest directory into app-accessible storage.
-3. Pass that directory as `manifest_dir` to `prove()`.
+3. Pass that directory as `manifest_dir`, and the local paths of
+   `witness_gen.wasm` and its `witness_gen.json` sidecar as `witness_gen_path`
+   and `witness_gen_sidecar_path`, to `prove()`.
 
 ```typescript
 import { prove } from '@baerae/zkap-zkp-react-native';
@@ -149,11 +152,11 @@ app-accessible storage.
 
 For local device smoke tests without hosted release artifacts, copy a complete
 staged release directory into app-accessible storage and pass that directory as
-`manifest_dir`. It must contain the seven CRS artifacts of one release
+`manifest_dir`. It must contain the CRS artifacts of one release
 (`manifest.json`, `circuit.ar1cs`, `pk.bin`, `vk.bin`, `pvk.bin`, `config.json`,
-`Groth16Verifier.sol`), plus `witness_gen.wasm` and its `witness_gen.json`
-sidecar, which ship in their own channel and must be compatible with that
-release's `ar1cs_blake3`.
+`Groth16Verifier.sol`). `witness_gen.wasm` and its `witness_gen.json` sidecar
+ship in their own channel, must be compatible with that release's
+`ar1cs_blake3`, and are passed by path, not read from `manifest_dir`.
 
 ```typescript
 import { prove } from '@baerae/zkap-zkp-react-native';

@@ -47,12 +47,8 @@ const PAD_CHAR: char = '\0';
 
 const MAX_SLOTS: u64 = 16;
 
-/// Released circuits use 1 or 6 audience slots; 64 leaves headroom while
-/// keeping audience hashing small.
 const MAX_AUDIENCE_SLOTS: u64 = 64;
 
-/// The longest released limit is `max_jwt_b64_len = 960`; 8192 leaves 8x
-/// headroom.
 const MAX_LEN: u64 = 8192;
 
 /// Circuit parameters from a release `config.json`. Serialized field order is

@@ -289,12 +289,15 @@ impl ArtifactSet {
         let start = Instant::now();
         let prepared_arcs = load_arcs(dir, &artifacts.ar1cs, &manifest.ar1cs_blake3)?;
         timing.ar1cs_ms = elapsed_ms(start);
-        expect_public_inputs("ar1cs", prepared_arcs.num_instance_variables())?;
+        expect_public_inputs(
+            "ar1cs",
+            prepared_arcs.num_instance_variables().saturating_sub(1),
+        )?;
 
         let start = Instant::now();
         let pk = load_key_unchecked::<ProvingKey<E>>(dir, &artifacts.pk, "pk")?;
         timing.pk_ms = elapsed_ms(start);
-        expect_public_inputs("pk", pk.vk.gamma_abc_g1.len())?;
+        expect_public_inputs("pk", pk.vk.gamma_abc_g1.len().saturating_sub(1))?;
 
         // vk.bin is checked like the others; proving and verifying use pk and pvk.
         let start = Instant::now();
@@ -304,7 +307,7 @@ impl ArtifactSet {
         let start = Instant::now();
         let pvk = load_key_unchecked::<PreparedVerifyingKey<E>>(dir, &artifacts.pvk, "pvk")?;
         timing.pvk_ms = elapsed_ms(start);
-        expect_public_inputs("pvk", pvk.vk.gamma_abc_g1.len())?;
+        expect_public_inputs("pvk", pvk.vk.gamma_abc_g1.len().saturating_sub(1))?;
 
         let start = Instant::now();
         let cfg = load_circuit_config(manifest, dir)?;
@@ -344,15 +347,11 @@ pub fn load_circuit_config(
     )
 }
 
-/// `instance_len` counts the leading constant 1.
-fn expect_public_inputs(what: &'static str, instance_len: usize) -> Result<(), ArtifactError> {
-    if instance_len == NUM_PUBLIC_INPUTS + 1 {
+fn expect_public_inputs(what: &'static str, got: usize) -> Result<(), ArtifactError> {
+    if got == NUM_PUBLIC_INPUTS {
         return Ok(());
     }
-    Err(ArtifactError::PublicInputCount {
-        what,
-        got: instance_len.saturating_sub(1),
-    })
+    Err(ArtifactError::PublicInputCount { what, got })
 }
 
 fn io_err(path: &Path, source: std::io::Error) -> ArtifactError {

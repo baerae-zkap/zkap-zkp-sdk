@@ -122,9 +122,7 @@ pub struct JsCircuitConfig {
     pub forbidden_string: String,
 }
 
-/// Convert `JsCircuitConfig` into the native `CircuitConfig`. Every number
-/// must be a non-negative safe integer, as the wasm binding requires; `as u64`
-/// alone would turn 1.5 into 1 and -1 or NaN into 0.
+/// Convert `JsCircuitConfig` into the native `CircuitConfig`.
 fn js_config_to_native(c: JsCircuitConfig) -> napi::Result<CircuitConfig, ZkpErrorCode> {
     fn uint(field: &str, v: f64) -> napi::Result<u64, ZkpErrorCode> {
         const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;

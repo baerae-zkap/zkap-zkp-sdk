@@ -77,8 +77,6 @@ if (releaseDirMissing && !binaryMissing) {
 
 const itLR = binaryMissing || releaseDirMissing ? test.skip : test
 
-// The pinning tests (j)-(l) also read the release's witness generator, which
-// a CRS-only release dir does not carry.
 const witnessGenMissing =
   !existsSync(join(RELEASE_DIR, 'witness_gen.json')) ||
   !existsSync(join(RELEASE_DIR, 'witness_gen.wasm'))
