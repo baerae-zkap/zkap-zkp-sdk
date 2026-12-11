@@ -124,9 +124,14 @@ const config = {
 
 Compute a Poseidon hash of one or more field-element strings.
 
-**Input:** Array of hex (`0x...`) or decimal strings.
+**Input:** Array of hex (`0x...`) or decimal strings. An empty array throws.
 
 **Output:** `0x`-prefixed hex string.
+
+> The hash does not bind the number of inputs: trailing zero elements are not
+> distinguished, so `generateHash(['5'])` equals `generateHash(['5', '0'])`.
+> Fix the number of inputs for each use and do not hash variable-length data
+> with it.
 
 ### Node.js
 

@@ -16,12 +16,22 @@ use crate::{
 /// RSA-2048 modulus length in bytes.
 const RSA_2048_BYTES: usize = 256;
 
-/// Poseidon over field elements given as hex or decimal strings.
+/// Poseidon over field elements given as hex or decimal strings. An empty list
+/// is an error.
+///
+/// The sponge does not bind the number of inputs: trailing zero elements are
+/// not distinguished (`[x]` and `[x, 0]` hash alike), as in the circuit. Fix
+/// the count for each use; do not hash variable-length data with it.
 ///
 /// Inputs are reduced `mod r`, as the circuit's `poseidon_hash` does: hosts
 /// derive the JWT nonce as `poseidon_hash([userOpHash, random])` with the raw
 /// 256-bit `userOpHash`, which must match the reduced `h_sign_user_op`.
 pub fn generate_poseidon_hash(request: HashRequest) -> Result<HashResponse, ApplicationError> {
+    if request.field_elements.is_empty() {
+        return Err(ApplicationError::InvalidFormat(
+            "generate_poseidon_hash: no field elements".into(),
+        ));
+    }
     let fields: Vec<F> = request
         .field_elements
         .iter()
@@ -56,21 +66,22 @@ pub fn generate_audience_hashes(
         });
     }
 
-    let mut aud_vec = request.audiences;
-    while aud_vec.len() < num_audience_limit {
-        aud_vec.push(config.forbidden_string.clone());
-    }
-
-    let aud_fields: Vec<F> = aud_vec
+    let hash = |audience: &str| {
+        let quoted = format!("\"{audience}\"");
+        let limbs = str_to_limbs(&quoted, config.max_aud_len as usize, PAD_CHAR as u8)
+            .map_err(ApplicationError::TextEncodingError)?;
+        PoseidonHash::evaluate(params(), limbs)
+            .map_err(|e| ApplicationError::HashFailed(e.to_string()))
+    };
+    let mut aud_fields: Vec<F> = request
+        .audiences
         .iter()
-        .map(|a| {
-            let quoted = format!("\"{}\"", a);
-            let limbs = str_to_limbs(&quoted, config.max_aud_len as usize, PAD_CHAR as u8)
-                .map_err(ApplicationError::TextEncodingError)?;
-            PoseidonHash::evaluate(params(), limbs)
-                .map_err(|e| ApplicationError::HashFailed(e.to_string()))
-        })
+        .map(|a| hash(a))
         .collect::<Result<_, _>>()?;
+    if aud_fields.len() < num_audience_limit {
+        let padding = hash(&config.forbidden_string)?;
+        aud_fields.resize(num_audience_limit, padding);
+    }
 
     let combined = PoseidonHash::evaluate(params(), &*aud_fields)
         .map_err(|e| ApplicationError::HashFailed(e.to_string()))?;

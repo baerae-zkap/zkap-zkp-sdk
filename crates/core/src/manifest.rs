@@ -1,7 +1,7 @@
 //! `manifest.json` of a CRS bundle, and the `witness_gen.json` sidecar of the
 //! separately shipped `witness_gen.wasm`. Every non-optional field must be
-//! present even where the SDK never reads it; fields the SDK does not know,
-//! such as a `signature` older releases carry, are ignored.
+//! present even where the SDK never reads it; fields the SDK does not know
+//! are ignored.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -276,7 +276,6 @@ fn is_64_lc_hex(s: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Releases built before the field was dropped still carry `signature`.
     #[test]
     fn a_manifest_with_a_signature_key_parses() {
         let entry = r#"{"path":"x","sha256":"00","size":1,"kind":"x"}"#;

@@ -84,7 +84,6 @@ if (manifestDirMissing && !binaryMissing) {
 
 const itWithCrs = binaryMissing || manifestDirMissing ? test.skip : test
 
-// witness_gen.{wasm,json}; ZKAP_WITNESS_GEN_DIR points at them, default beside the bundle.
 const WITNESS_GEN_DIR = process.env['ZKAP_WITNESS_GEN_DIR'] ?? MANIFEST_DIR
 const WITNESS_GEN = {
   witnessGenPath: join(WITNESS_GEN_DIR, 'witness_gen.wasm'),
@@ -420,7 +419,6 @@ itTamper('verify: rejects a proof whose shared `hanchor` was tampered with', (t)
   for (const ok of v.results) t.false(ok, 'every proof bound to the tampered hanchor must reject')
 })
 
-// — verify takes the four proof arrays and reuses the bundle prove loaded —
 itTamper('verify: takes the proof arrays alone and reuses the bundle prove loaded', (t) => {
   t.timeout(600_000)
   const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture

@@ -106,6 +106,10 @@ it('generateHash: accepts hex-prefixed input strings (chained hashing)', async (
   t.regex(result, HEX_RE)
 })
 
+it('generateHash: rejects an empty list as INVALID_INPUT', (t) => {
+  t.throws(() => generateHash([]), { code: 'INVALID_INPUT' })
+})
+
 it('generateHash: rejects non-numeric / non-hex string (throws synchronously)', (t) => {
   t.throws(() => generateHash(['not-a-field-element']), { instanceOf: Error })
 })

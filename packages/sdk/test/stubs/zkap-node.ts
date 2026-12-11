@@ -1,4 +1,3 @@
-// Stands in for the native `@baerae/zkap-zkp-node` binding, which cannot load in a test process.
 const notUsed = (name: string) => () => {
   throw new Error(`[test] @baerae/zkap-zkp-node.${name} is not stubbed`);
 };

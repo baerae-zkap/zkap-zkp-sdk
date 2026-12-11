@@ -33,7 +33,10 @@ export interface JsCircuitConfig {
 /**
  * Compute a Poseidon hash of one or more field-element strings (hex or decimal).
  *
- * Returns the result as a 0x-prefixed hex string.
+ * Returns the result as a 0x-prefixed hex string. An empty list is an error.
+ * The hash does not bind the number of inputs: trailing zero elements are
+ * not distinguished (`["5"]` and `["5", "0"]` hash alike), so fix the count
+ * for each use and do not hash variable-length data with it.
  */
 export declare function generateHash(messages: Array<string>): string
 /** Result of `generate_anchor`: the polynomial evaluation points of the anchor. */

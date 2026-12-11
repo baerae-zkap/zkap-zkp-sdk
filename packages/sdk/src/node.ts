@@ -28,6 +28,12 @@ import type {
 
 export * from './types';
 
+/**
+ * Poseidon over one or more field elements. An empty list is an error. The
+ * hash does not bind the number of inputs: trailing zero elements are not
+ * distinguished (`['5']` and `['5', '0']` hash alike), so fix the count for
+ * each use and do not hash variable-length data with it.
+ */
 export async function generateHash(messages: string[]): Promise<string> {
   return nativeGenerateHash(messages);
 }

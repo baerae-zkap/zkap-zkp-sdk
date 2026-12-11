@@ -171,7 +171,6 @@ fn check_pin(file: &str, bytes: &[u8], pin: &str) -> Result<(), ReleaseError> {
     Ok(())
 }
 
-/// `<tmp>/zkap-release-<uid>` on unix, `<tmp>` elsewhere.
 fn staging_root() -> PathBuf {
     #[cfg(unix)]
     {
@@ -184,7 +183,6 @@ fn staging_root() -> PathBuf {
     }
 }
 
-/// Create `dir` with mode 0700 (unix).
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -192,7 +190,6 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
-/// Owned by the current user and closed to group and others (unix).
 #[cfg(unix)]
 fn is_private(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -259,7 +256,6 @@ fn load_release_in(
         hex::encode(digest).chars().take(16).collect::<String>()
     };
 
-    // ── Step 2: derive the cache paths under a private root. ─────────────
     match create_private_dir(root) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             let meta = fs::symlink_metadata(root)?;
@@ -273,7 +269,7 @@ fn load_release_in(
     let lock_path = staged_dir.with_extension("lock");
     let tmp_dir = staged_dir.with_extension("tmp");
 
-    // ── Step 3: acquire exclusive advisory lock. ─────────────────────────
+    // ── Step 2: acquire exclusive advisory lock. ─────────────────────────
     // fs2::FileExt::lock_exclusive is mandatory — hand-rolled O_EXCL
     // would leak the lock on SIGKILL'd workers.
     let mut lock_options = File::options();
@@ -296,12 +292,8 @@ fn load_release_in(
         .lock_exclusive()
         .map_err(|e| ReleaseError::LockFailure(format!("lock {}: {e}", lock_path.display())))?;
 
-    // ── Step 4: idempotent fast path or cold stage. ──────────────────────
+    // ── Step 3: idempotent fast path or cold stage. ──────────────────────
     let staged = (|| -> Result<String, ReleaseError> {
-        // Warm path: a private stage dir with manifest.json. Re-verify
-        // every artifact against the per-shape sums + manifest. If any
-        // SHA disagrees, or group or others may open the dir, fall through
-        // to cold staging.
         let private = fs::symlink_metadata(&staged_dir).is_ok_and(|m| m.is_dir() && is_private(&m));
         if private && staged_dir.join("manifest.json").exists() {
             match verify_existing_stage(&staged_dir, &expected_shas) {
@@ -343,10 +335,6 @@ fn load_release_in(
     })
 }
 
-/// Stage `<release_dir>/witness_gen.{json,wasm}` into `staged_dir`: the
-/// sidecar must hash to `json_pin` and list `ar1cs_blake3`, and the wasm is
-/// hashed in the same read that copies it. A staged pair that already
-/// matches is kept.
 fn stage_witness_gen(
     release_dir: &Path,
     staged_dir: &Path,
@@ -586,8 +574,6 @@ fn stage_cold(
     let manifest_text = fs::read_to_string(tmp_dir.join("manifest.json"))?;
 
     // The lock serializes all writers for this cache key, so any existing
-    // final directory here is stale, incomplete or too open. Replace it with
-    // the fully verified tmp dir.
     if fs::symlink_metadata(staged_dir).is_ok() {
         fs::remove_dir_all(staged_dir)?;
     }
@@ -860,7 +846,6 @@ mod tests {
         assert_eq!(mode(&again.staged_dir), 0o700);
     }
 
-    /// A release in `dir` with a witness generator, and the pins that match it.
     fn pinned_release(dir: &Path) -> ReleasePins {
         pinned_release_with(dir, b"synthetic witness_gen bytes")
     }

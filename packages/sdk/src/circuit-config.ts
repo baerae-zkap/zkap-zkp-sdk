@@ -15,7 +15,6 @@ const NUMBER_FIELDS = {
   numAudienceLimit: 'num_audience_limit',
 } as const;
 
-/** A staged `config.json`, checked against the sha256 its `manifest.json` lists. */
 export function parseCircuitConfig(manifestJson: string, configJson: string): CircuitConfig {
   const manifest = JSON.parse(manifestJson) as {
     artifacts?: Record<string, { path?: string; sha256?: string } | undefined>;

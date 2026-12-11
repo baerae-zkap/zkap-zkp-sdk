@@ -18,7 +18,6 @@ const tmpRoot = mkdtempSync(join(tmpdir(), 'zkap-zkp-consumer-smoke-'))
 const packDir = join(tmpRoot, 'packs')
 const npmCacheDir = join(tmpRoot, 'npm-cache')
 const npmLogsDir = join(tmpRoot, 'npm-logs')
-// generateHash(['1']) on BLS12-381 Fr with the x5_255_3 Poseidon constants.
 const BLS_HASH_OF_ONE = '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207'
 
 mkdirSync(packDir, { recursive: true })
@@ -472,7 +471,6 @@ function smokeBrowserConsumer(packedPackages) {
   const viteBin = resolveViteBin()
   run(process.execPath, [viteBin, 'build'], { cwd: consumerDir })
 
-  // The browser bundle is only built; run the packed wasm itself in Node.
   writeFileSync(
     join(consumerDir, 'wasm-node-smoke.mjs'),
     `import { readFileSync } from 'node:fs'\n` +

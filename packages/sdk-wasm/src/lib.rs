@@ -126,7 +126,10 @@ fn to_native_config(c: JsCircuitConfig) -> CircuitConfig {
 
 /// Compute a Poseidon hash of one or more field-element strings (hex or decimal).
 ///
-/// Returns the result as a 0x-prefixed hex string.
+/// Returns the result as a 0x-prefixed hex string. An empty list is an error.
+/// The hash does not bind the number of inputs: trailing zero elements are
+/// not distinguished (`["5"]` and `["5", "0"]` hash alike), so fix the count
+/// for each use and do not hash variable-length data with it.
 #[wasm_bindgen(js_name = generateHash)]
 pub fn generate_hash(messages: Vec<String>) -> Result<String, JsValue> {
     let response = generate_poseidon_hash(HashRequest {

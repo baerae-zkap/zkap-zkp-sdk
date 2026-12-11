@@ -1,7 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
-// The native binding cannot load in a plain test process; tests that need it mock it.
 export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],

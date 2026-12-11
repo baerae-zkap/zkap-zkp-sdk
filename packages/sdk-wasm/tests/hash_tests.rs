@@ -320,7 +320,6 @@ fn generate_leaf_hash_rejects_null_config() {
     assert!(result.is_err(), "Expected error for null config");
 }
 
-/// `error.code` of a thrown `Error`.
 fn error_code(err: &JsValue) -> String {
     Reflect::get(err, &JsValue::from_str("code"))
         .ok()
@@ -337,5 +336,11 @@ fn generate_anchor_rejects_k_above_n_as_invalid_input() {
         JSON::parse(r#"[{"sub":"s","iss":"i","aud":"a"},{"sub":"s","iss":"i","aud":"a"}]"#)
             .unwrap();
     let err = zkap_zkp_wasm::generate_anchor(config, secrets).unwrap_err();
+    assert_eq!(error_code(&err), "INVALID_INPUT");
+}
+
+#[wasm_bindgen_test]
+fn generate_hash_rejects_an_empty_list_as_invalid_input() {
+    let err = zkap_zkp_wasm::generate_hash(vec![]).unwrap_err();
     assert_eq!(error_code(&err), "INVALID_INPUT");
 }

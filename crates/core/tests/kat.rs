@@ -151,9 +151,6 @@ fn claim_length_that_is_not_whole_limbs_is_rejected() {
     assert!(e.contains("expected multiple of 31"), "{e}");
 }
 
-/// The request built from the on-chain Merkle path is, byte for byte, the
-/// one the reference circuit proved: the leaf sibling stays first and the
-/// inner siblings are reversed.
 #[test]
 fn prove_request_from_the_onchain_merkle_path_is_the_proven_request() {
     for dump in [

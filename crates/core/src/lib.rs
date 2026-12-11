@@ -31,7 +31,7 @@ pub use hash::{generate_audience_hashes, generate_issuer_key_hash, generate_pose
 pub use manifest::*;
 #[cfg(feature = "prove")]
 pub use prove::{
-    prove_bundles, verify, ArtifactError, ArtifactLoadTiming, ArtifactSet, ProofComponents,
+    load_circuit_config, prove_bundles, verify, ArtifactError, ArtifactLoadTiming, ArtifactSet, ProofComponents,
     ProveResponse, SharedPublicInputs, WitnessBundle,
 };
 
@@ -45,13 +45,15 @@ pub use ark_groth16::Proof;
 /// Pad byte for fixed-length claim buffers.
 const PAD_CHAR: char = '\0';
 
-/// Largest `n` a config may declare: `derive_selector` tries every one of the
-/// `C(n, k)` slot combinations.
 const MAX_SLOTS: u64 = 16;
 
-/// Largest padded claim length or audience slot count a config may declare.
-/// Buffers of these sizes are allocated per call.
-const MAX_LEN: u64 = 1 << 16;
+/// Released circuits use 1 or 6 audience slots; 64 leaves headroom while
+/// keeping audience hashing small.
+const MAX_AUDIENCE_SLOTS: u64 = 64;
+
+/// The longest released limit is `max_jwt_b64_len = 960`; 8192 leaves 8x
+/// headroom.
+const MAX_LEN: u64 = 8192;
 
 /// Circuit parameters from a release `config.json`. Serialized field order is
 /// part of the JSON handed to `witness_gen.wasm`.
@@ -86,8 +88,6 @@ pub struct CircuitConfig {
 }
 
 impl CircuitConfig {
-    /// `1 <= k <= n <= MAX_SLOTS`, `1 <= num_audience_limit <= MAX_LEN`, and
-    /// every `max_*_len` at most `MAX_LEN`.
     fn validate(&self) -> Result<(), ApplicationError> {
         let invalid = |message: String| Err(ApplicationError::InvalidCircuitConfig(message));
         if !(1 <= self.k && self.k <= self.n && self.n <= MAX_SLOTS) {
@@ -96,9 +96,9 @@ impl CircuitConfig {
                 self.k, self.n
             ));
         }
-        if !(1..=MAX_LEN).contains(&self.num_audience_limit) {
+        if !(1..=MAX_AUDIENCE_SLOTS).contains(&self.num_audience_limit) {
             return invalid(format!(
-                "num_audience_limit must be in 1..={MAX_LEN}, got {}",
+                "num_audience_limit must be in 1..={MAX_AUDIENCE_SLOTS}, got {}",
                 self.num_audience_limit
             ));
         }

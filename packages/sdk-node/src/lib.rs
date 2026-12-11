@@ -122,29 +122,39 @@ pub struct JsCircuitConfig {
     pub forbidden_string: String,
 }
 
-/// Convert `JsCircuitConfig` into the native `CircuitConfig`.
-fn js_config_to_native(c: JsCircuitConfig) -> CircuitConfig {
-    CircuitConfig {
-        max_jwt_b64_len: c.max_jwt_b64_len as u64,
-        max_payload_b64_len: c.max_payload_b64_len as u64,
-        max_aud_len: c.max_aud_len as u64,
-        max_exp_len: c.max_exp_len as u64,
-        max_iss_len: c.max_iss_len as u64,
-        max_nonce_len: c.max_nonce_len as u64,
-        max_sub_len: c.max_sub_len as u64,
-        n: c.n as u64,
-        k: c.k as u64,
-        tree_height: c.tree_height as u64,
-        num_audience_limit: c.num_audience_limit as u64,
+/// Convert `JsCircuitConfig` into the native `CircuitConfig`. Every number
+/// must be a non-negative safe integer, as the wasm binding requires; `as u64`
+/// alone would turn 1.5 into 1 and -1 or NaN into 0.
+fn js_config_to_native(c: JsCircuitConfig) -> napi::Result<CircuitConfig, ZkpErrorCode> {
+    fn uint(field: &str, v: f64) -> napi::Result<u64, ZkpErrorCode> {
+        const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+        if (0.0..=MAX_SAFE_INTEGER).contains(&v) && v.fract() == 0.0 {
+            return Ok(v as u64);
+        }
+        Err(napi::Error::new(
+            ZkpErrorCode::InvalidInput,
+            format!("config.{field} must be a non-negative safe integer, got {v}"),
+        ))
+    }
+    Ok(CircuitConfig {
+        max_jwt_b64_len: uint("maxJwtB64Len", c.max_jwt_b64_len)?,
+        max_payload_b64_len: uint("maxPayloadB64Len", c.max_payload_b64_len)?,
+        max_aud_len: uint("maxAudLen", c.max_aud_len)?,
+        max_exp_len: uint("maxExpLen", c.max_exp_len)?,
+        max_iss_len: uint("maxIssLen", c.max_iss_len)?,
+        max_nonce_len: uint("maxNonceLen", c.max_nonce_len)?,
+        max_sub_len: uint("maxSubLen", c.max_sub_len)?,
+        n: uint("n", c.n)?,
+        k: uint("k", c.k)?,
+        tree_height: uint("treeHeight", c.tree_height)?,
+        num_audience_limit: uint("numAudienceLimit", c.num_audience_limit)?,
         claims: c.claims,
         forbidden_string: c.forbidden_string,
-    }
+    })
 }
 
-/// A loaded CRS bundle, shared by `prove` and `verify`.
 struct Bundle {
     artifact_set: ArtifactSet,
-    /// `manifest.ar1cs_blake3`, the shape a witness generator must list.
     ar1cs_blake3: String,
 }
 
@@ -153,7 +163,6 @@ struct CachedProver {
     witness_gen_wasm: CachedWitnessModule,
 }
 
-/// Timing of a cold bundle load.
 #[derive(Default)]
 struct BundleLoadTiming {
     manifest_ms: f64,
@@ -164,8 +173,6 @@ struct BundleLoadTiming {
 static BUNDLE_CACHE: OnceLock<Mutex<HashMap<String, Arc<Bundle>>>> = OnceLock::new();
 static PROVER_CACHE: OnceLock<Mutex<HashMap<String, Arc<CachedProver>>>> = OnceLock::new();
 
-/// Look `key` up in `cache`, or build the value and insert it. A poisoned
-/// lock only disables caching.
 fn cached<T, E>(
     cache: &'static OnceLock<Mutex<HashMap<String, Arc<T>>>>,
     key: String,
@@ -190,11 +197,9 @@ fn canonical_dir(dir: &Path) -> String {
         .into_owned()
 }
 
-/// The bundle at `dir`, loaded once per process. The timing is the cold
-/// load's, or zero when the bundle was already cached.
-fn bundle(dir: &Path) -> napi::Result<(Arc<Bundle>, BundleLoadTiming)> {
+fn bundle(dir: &Path) -> napi::Result<(Arc<Bundle>, Option<BundleLoadTiming>)> {
     let mut timing = BundleLoadTiming::default();
-    let (bundle, _) = cached(&BUNDLE_CACHE, canonical_dir(dir), || {
+    let (bundle, hit) = cached(&BUNDLE_CACHE, canonical_dir(dir), || {
         let manifest_start = Instant::now();
         let manifest_bytes = std::fs::read(dir.join("manifest.json"))
             .map_err(|e| napi::Error::from_reason(format!("read manifest.json: {e}")))?;
@@ -212,12 +217,9 @@ fn bundle(dir: &Path) -> napi::Result<(Arc<Bundle>, BundleLoadTiming)> {
             ar1cs_blake3: manifest.ar1cs_blake3,
         })
     })?;
-    Ok((bundle, timing))
+    Ok((bundle, (!hit).then_some(timing)))
 }
 
-/// The prover for `dir` and the witness generator at `witness_gen_path`.
-/// The key includes the sidecar's sha256, so a prover compiled for one
-/// witness generator is never reused for another.
 fn get_or_load_prepared_artifacts(
     dir: &Path,
     witness_gen_path: &Path,
@@ -267,9 +269,10 @@ fn compile_witness_module(wasm_bytes: &[u8]) -> Result<CachedWitnessModule, Stri
 
 fn prepare_timing(
     total_start: Instant,
-    load: BundleLoadTiming,
+    load: Option<BundleLoadTiming>,
     wasm_compile_ms: f64,
 ) -> JsPrepareProverTiming {
+    let load = load.unwrap_or_default();
     JsPrepareProverTiming {
         total_ms: elapsed_ms(total_start),
         manifest_ms: load.manifest_ms,
@@ -412,7 +415,10 @@ fn js_proof_request_to_native(request: JsProofRequest) -> ProveRequest {
 
 /// Compute a Poseidon hash of one or more field-element strings (hex or decimal).
 ///
-/// Returns the result as a 0x-prefixed hex string.
+/// Returns the result as a 0x-prefixed hex string. An empty list is an error.
+/// The hash does not bind the number of inputs: trailing zero elements are
+/// not distinguished (`["5"]` and `["5", "0"]` hash alike), so fix the count
+/// for each use and do not hash variable-length data with it.
 #[napi]
 pub fn generate_hash(messages: Vec<String>) -> napi::Result<String, ZkpErrorCode> {
     let response = generate_poseidon_hash(HashRequest {
@@ -441,7 +447,7 @@ pub fn generate_anchor(
     config: JsCircuitConfig,
     secrets: Vec<JsSecret>,
 ) -> napi::Result<JsAnchorResult, ZkpErrorCode> {
-    let params = js_config_to_native(config);
+    let params = js_config_to_native(config)?;
     let secrets: Vec<AnchorSecret> = secrets
         .into_iter()
         .map(|s| AnchorSecret {
@@ -477,7 +483,7 @@ pub fn derive_selector(
     secrets: Vec<JsSecret>,
     anchor_evaluations: Vec<String>,
 ) -> napi::Result<Vec<u32>, ZkpErrorCode> {
-    let params = js_config_to_native(config);
+    let params = js_config_to_native(config)?;
 
     let secrets: Vec<AnchorSecret> = secrets
         .into_iter()
@@ -513,7 +519,7 @@ pub fn generate_aud_hash(
     config: JsCircuitConfig,
     aud_list: Vec<String>,
 ) -> napi::Result<JsAudHashResult, ZkpErrorCode> {
-    let params = js_config_to_native(config);
+    let params = js_config_to_native(config)?;
     let result = generate_audience_hashes(
         &params,
         AudienceHashRequest {
@@ -541,7 +547,7 @@ pub fn generate_leaf_hash(
     iss: String,
     pk_b64: String,
 ) -> napi::Result<String, ZkpErrorCode> {
-    let params = js_config_to_native(config);
+    let params = js_config_to_native(config)?;
     let response = generate_issuer_key_hash(
         &params,
         IssuerKeyHashRequest {
@@ -951,7 +957,6 @@ pub fn verify(manifest_dir: String, proof_output: JsVerifyInput) -> napi::Result
                 .map_err(|e| format!("parse jwt_exp_list[{i}]: {e}"))?;
             let partial_rhs = fr_from_hex(&proof_output.partial_rhs_list[i])
                 .map_err(|e| format!("parse partial_rhs_list[{i}]: {e}"))?;
-            // Instance layout: [hanchor, h_a, root, h_sign_user_op, jwt_exp, partial_rhs, lhs, h_aud_list].
             let [hanchor, h_a, root, h_sign_user_op, lhs, h_aud_list] = shared;
             Ok((
                 proof,
@@ -972,7 +977,6 @@ pub fn verify(manifest_dir: String, proof_output: JsVerifyInput) -> napi::Result
 
     let (bundle, _) = bundle(Path::new(&manifest_dir))?;
 
-    // A verifier error (malformed inputs) is a failed verification.
     let results: Vec<bool> = batch
         .iter()
         .map(|(proof, inputs)| service_verify(&bundle.artifact_set, proof, inputs).unwrap_or(false))

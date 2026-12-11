@@ -1,9 +1,9 @@
 //! Groth16 over a release CRS bundle: load and hash-check the artifacts, prove
 //! witness bundles from `witness_gen.wasm`, verify proofs.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 use ark_ar1cs::{format::ArcsFile, prove_with_mode, PreflightMode, PreparedArcs};
@@ -60,7 +60,6 @@ impl From<&Proof<E>> for ProofComponents {
 /// partial_rhs, lhs, h_aud_list]`.
 const NUM_PUBLIC_INPUTS: usize = 8;
 
-/// Indices of the public inputs every proof of a batch shares.
 const SHARED_INPUTS: [usize; 6] = [0, 1, 2, 3, 6, 7];
 
 /// Public inputs equal across the batch.
@@ -95,7 +94,6 @@ pub struct ProveResponse {
 }
 
 impl ProveResponse {
-    /// Fails on an empty batch and on proofs whose shared inputs differ.
     fn new(proved: &[(Proof<E>, [F; NUM_PUBLIC_INPUTS])]) -> Result<Self, ApplicationError> {
         let Some((_, first)) = proved.first() else {
             return Err(ApplicationError::InvalidFormat(
@@ -138,13 +136,6 @@ pub fn prove_bundles(
     artifact: &ArtifactSet,
     bundles: Vec<WitnessBundle>,
 ) -> Result<ProveResponse, ApplicationError> {
-    let num_instance = artifact.prepared_arcs.num_instance_variables();
-    if num_instance != NUM_PUBLIC_INPUTS + 1 {
-        return Err(ApplicationError::ProofGenerationFailed(format!(
-            "circuit has {} public inputs, expected {NUM_PUBLIC_INPUTS}",
-            num_instance.saturating_sub(1)
-        )));
-    }
     let proved = bundles
         .into_par_iter()
         .enumerate()
@@ -161,7 +152,7 @@ pub fn prove_bundles(
             })?;
             let inputs: [F; NUM_PUBLIC_INPUTS] = bundle
                 .full_assignment
-                .get(1..num_instance)
+                .get(1..=NUM_PUBLIC_INPUTS)
                 .and_then(|s| s.try_into().ok())
                 .ok_or_else(|| {
                     ApplicationError::ProofGenerationFailed(format!(
@@ -180,12 +171,19 @@ pub fn prove_bundles(
 }
 
 /// Groth16-verify `proof` against the 8 public inputs (no leading 1).
-/// `Ok(false)` is a failed pairing check; `Err` means the verifier errored.
+/// `Ok(false)` is a failed pairing check; `Err` means another count of inputs
+/// or a verifier error.
 pub fn verify(
     artifact: &ArtifactSet,
     proof: &Proof<E>,
     public_inputs: &[F],
 ) -> Result<bool, ApplicationError> {
+    if public_inputs.len() != NUM_PUBLIC_INPUTS {
+        return Err(ApplicationError::InvalidFormat(format!(
+            "verify: expected {NUM_PUBLIC_INPUTS} public inputs, got {}",
+            public_inputs.len()
+        )));
+    }
     Groth16::<E>::verify_proof(&artifact.pvk, proof, public_inputs).map_err(|e| {
         ApplicationError::ProofGenerationFailed(format!("ark_groth16::verify_proof: {e}"))
     })
@@ -211,6 +209,24 @@ pub enum ArtifactError {
         what: &'static str,
         /// Decoder message.
         message: String,
+    },
+    /// The circuit or a key does not take exactly 8 public inputs. Groth16
+    /// verification pairs inputs with the key's points without checking the
+    /// count, so such a key ignores extra inputs and reads missing ones as 0.
+    #[error("{what} takes {got} public inputs, expected {NUM_PUBLIC_INPUTS}")]
+    PublicInputCount {
+        /// Artifact name: `ar1cs`, `pk` or `pvk`.
+        what: &'static str,
+        /// Its count of public inputs.
+        got: usize,
+    },
+    /// A manifest path that is not a relative path to a regular file inside
+    /// the bundle directory: absolute, with `..`, through a symlink that
+    /// leaves the directory, or a directory, FIFO or device.
+    #[error("manifest path {path:?} is not a regular file inside the bundle")]
+    UnsafePath {
+        /// The path as the manifest gives it.
+        path: String,
     },
     /// A file disagrees with its manifest hash.
     #[error("hash mismatch on {field}: expected {expected}, got {got}")]
@@ -273,24 +289,25 @@ impl ArtifactSet {
         let start = Instant::now();
         let prepared_arcs = load_arcs(dir, &artifacts.ar1cs, &manifest.ar1cs_blake3)?;
         timing.ar1cs_ms = elapsed_ms(start);
+        expect_public_inputs("ar1cs", prepared_arcs.num_instance_variables())?;
 
         let start = Instant::now();
-        let pk = load_canonical::<ProvingKey<E>>(dir, &artifacts.pk, "pk")?;
+        let pk = load_key_unchecked::<ProvingKey<E>>(dir, &artifacts.pk, "pk")?;
         timing.pk_ms = elapsed_ms(start);
+        expect_public_inputs("pk", pk.vk.gamma_abc_g1.len())?;
 
         // vk.bin is checked like the others; proving and verifying use pk and pvk.
         let start = Instant::now();
-        load_canonical::<VerifyingKey<E>>(dir, &artifacts.vk, "vk")?;
+        load_key_unchecked::<VerifyingKey<E>>(dir, &artifacts.vk, "vk")?;
         timing.vk_ms = elapsed_ms(start);
 
         let start = Instant::now();
-        let pvk = load_canonical::<PreparedVerifyingKey<E>>(dir, &artifacts.pvk, "pvk")?;
+        let pvk = load_key_unchecked::<PreparedVerifyingKey<E>>(dir, &artifacts.pvk, "pvk")?;
         timing.pvk_ms = elapsed_ms(start);
+        expect_public_inputs("pvk", pvk.vk.gamma_abc_g1.len())?;
 
         let start = Instant::now();
-        let cfg = read_hashed(dir, &artifacts.circuit_config, "circuit_config", |r| {
-            serde_json::from_reader(r).map_err(|e| e.to_string())
-        })?;
+        let cfg = load_circuit_config(manifest, dir)?;
         timing.circuit_config_ms = elapsed_ms(start);
 
         if let Some(entry) = artifacts.evm_verifier.as_ref() {
@@ -313,6 +330,31 @@ impl ArtifactSet {
     }
 }
 
+/// Read the bundle's `config.json` as the manifest names it, checked against
+/// its sha256, without loading the keys.
+pub fn load_circuit_config(
+    manifest: &Manifest,
+    dir: &Path,
+) -> Result<CircuitConfig, ArtifactError> {
+    read_hashed(
+        dir,
+        &manifest.artifacts.circuit_config,
+        "circuit_config",
+        |r| serde_json::from_reader(r).map_err(|e| e.to_string()),
+    )
+}
+
+/// `instance_len` counts the leading constant 1.
+fn expect_public_inputs(what: &'static str, instance_len: usize) -> Result<(), ArtifactError> {
+    if instance_len == NUM_PUBLIC_INPUTS + 1 {
+        return Ok(());
+    }
+    Err(ArtifactError::PublicInputCount {
+        what,
+        got: instance_len.saturating_sub(1),
+    })
+}
+
 fn io_err(path: &Path, source: std::io::Error) -> ArtifactError {
     ArtifactError::Io {
         path: path.to_path_buf(),
@@ -320,7 +362,6 @@ fn io_err(path: &Path, source: std::io::Error) -> ArtifactError {
     }
 }
 
-/// Feeds every byte read through it into a SHA-256.
 struct HashingReader<R> {
     inner: R,
     hasher: Sha256,
@@ -334,17 +375,13 @@ impl<R: Read> Read for HashingReader<R> {
     }
 }
 
-/// Decode `entry` in the same read that hashes it, so the bytes checked are
-/// the bytes decoded. The value is returned only if the whole file matches
-/// the manifest's sha256; a mismatch wins over a decode error.
 fn read_hashed<T>(
     dir: &Path,
     entry: &ArtifactEntry,
     what: &'static str,
     decode: impl FnOnce(&mut HashingReader<BufReader<File>>) -> Result<T, String>,
 ) -> Result<T, ArtifactError> {
-    let path = dir.join(&entry.path);
-    let file = File::open(&path).map_err(|e| io_err(&path, e))?;
+    let (path, file) = open_artifact(dir, &entry.path)?;
     let mut reader = HashingReader {
         inner: BufReader::with_capacity(1 << 20, file),
         hasher: Sha256::new(),
@@ -362,9 +399,33 @@ fn read_hashed<T>(
     value.map_err(|message| ArtifactError::Deserialize { what, message })
 }
 
-/// `circuit.ar1cs`, read once: its sha256, the `.ar1cs` trailer checksum and
-/// the matrices all come from the same bytes, and the body hash must equal
-/// the manifest's `ar1cs_blake3`.
+/// Open `relative` under `dir` only as a regular file inside `dir`. The type
+/// is checked before opening, as opening a FIFO blocks, and again on the
+/// handle.
+fn open_artifact(dir: &Path, relative: &str) -> Result<(PathBuf, File), ArtifactError> {
+    let unsafe_path = || ArtifactError::UnsafePath {
+        path: relative.to_string(),
+    };
+    if !Path::new(relative)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(unsafe_path());
+    }
+    let path = dir.join(relative);
+    let root = fs::canonicalize(dir).map_err(|e| io_err(dir, e))?;
+    let resolved = fs::canonicalize(&path).map_err(|e| io_err(&path, e))?;
+    let is_file = |meta: std::io::Result<fs::Metadata>| meta.is_ok_and(|m| m.is_file());
+    if !resolved.starts_with(&root) || !is_file(fs::metadata(&resolved)) {
+        return Err(unsafe_path());
+    }
+    let file = File::open(&resolved).map_err(|e| io_err(&path, e))?;
+    if !is_file(file.metadata()) {
+        return Err(unsafe_path());
+    }
+    Ok((path, file))
+}
+
 fn load_arcs(
     dir: &Path,
     entry: &ArtifactEntry,
@@ -384,9 +445,7 @@ fn load_arcs(
     Ok(arcs.prepare())
 }
 
-/// Decode without subgroup checks: the sha256 binds the bytes to the
-/// manifest, and a wrong key fails at prove/verify.
-fn load_canonical<T: CanonicalDeserialize>(
+fn load_key_unchecked<T: CanonicalDeserialize>(
     dir: &Path,
     entry: &ArtifactEntry,
     what: &'static str,
@@ -411,7 +470,6 @@ mod tests {
         SynthesisError, SynthesisMode, Variable,
     };
 
-    /// `n` public inputs, each bound by `x * 1 = x`.
     struct PublicInputs(usize);
 
     impl ConstraintSynthesizer<F> for PublicInputs {
@@ -428,7 +486,6 @@ mod tests {
         "max_exp_len":0,"max_iss_len":0,"max_nonce_len":0,"max_sub_len":0,"n":1,"k":1,
         "tree_height":0,"num_audience_limit":1,"claims":[],"forbidden_string":""}"#;
 
-    /// A real Groth16 setup of [`PublicInputs`] with `n` inputs.
     fn setup(n: usize) -> (ProvingKey<E>, ArcsFile<F>) {
         let pk =
             Groth16::<E>::generate_random_parameters_with_reduction(PublicInputs(n), &mut OsRng)
@@ -459,7 +516,6 @@ mod tests {
         values.iter().map(|&v| F::from(v)).collect()
     }
 
-    /// A bundle whose assignment carries `inputs` and which reports `reported`.
     fn bundle(inputs: &[u64], reported: &[u64]) -> WitnessBundle {
         WitnessBundle {
             full_assignment: [vec![F::one()], fields(inputs)].concat(),
@@ -526,12 +582,26 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_circuit_without_eight_public_inputs() {
-        let r = prove_bundles(&artifact(2), vec![bundle(&[1, 2], &[1, 2])]);
-        assert!(
-            matches!(r, Err(ApplicationError::ProofGenerationFailed(_))),
-            "{r:?}"
-        );
+    fn verify_takes_exactly_eight_public_inputs() {
+        let set = artifact(8);
+        let assignment = [vec![F::one()], fields(&A)].concat();
+        let proof = prove_with_mode::<E, _>(
+            &set.pk,
+            &set.prepared_arcs,
+            &assignment,
+            &mut OsRng,
+            PreflightMode::Strict,
+        )
+        .unwrap();
+        assert!(verify(&set, &proof, &fields(&A)).unwrap());
+        let nine = fields(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        for inputs in [nine, fields(&A[..7])] {
+            let r = verify(&set, &proof, &inputs);
+            assert!(
+                matches!(r, Err(ApplicationError::InvalidFormat(_))),
+                "{r:?}"
+            );
+        }
     }
 
     fn uncompressed<T: CanonicalSerialize>(value: &T) -> Vec<u8> {
@@ -540,8 +610,6 @@ mod tests {
         out
     }
 
-    /// Write `pk`'s bundle to a fresh directory and return it with its
-    /// manifest.
     fn write_bundle(pk: &ProvingKey<E>, arcs: &ArcsFile<F>) -> (PathBuf, Manifest) {
         let dir = std::env::temp_dir().join(format!(
             "zkap-core-bundle-{}-{}",
@@ -617,41 +685,98 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// `pvk.bin` is a FIFO that serves the real key on its first open and
-    /// another setup's key on the second: a loader that hashes and decodes in
-    /// separate opens would check one and use the other. The writer pauses
-    /// between writes so each open sees one key and then EOF.
+    #[test]
+    fn refuses_a_bundle_that_does_not_take_eight_public_inputs() {
+        let (pk, arcs) = setup(8);
+        let mut short = pk.clone();
+        short.vk.gamma_abc_g1.pop();
+        let swaps = [
+            ("pk", uncompressed(&short)),
+            ("pvk", uncompressed(&prepare_verifying_key(&short.vk))),
+        ];
+        for (key, bytes) in swaps {
+            let (dir, mut manifest) = write_bundle(&pk, &arcs);
+            let entry = match key {
+                "pk" => &mut manifest.artifacts.pk,
+                _ => &mut manifest.artifacts.pvk,
+            };
+            std::fs::write(dir.join(&entry.path), &bytes).unwrap();
+            entry.sha256 = hex::encode(Sha256::digest(&bytes));
+            let e = ArtifactSet::load(&manifest, &dir).err();
+            assert!(
+                matches!(e, Some(ArtifactError::PublicInputCount { got: 7, .. })),
+                "{key}: {e:?}"
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+
+        let (pk, arcs) = setup(2);
+        let (dir, manifest) = write_bundle(&pk, &arcs);
+        let e = ArtifactSet::load(&manifest, &dir).err();
+        assert!(
+            matches!(
+                e,
+                Some(ArtifactError::PublicInputCount {
+                    what: "ar1cs",
+                    got: 2
+                })
+            ),
+            "{e:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn load_error_within_a_minute(manifest: Manifest, dir: PathBuf) -> Option<ArtifactError> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(ArtifactSet::load(&manifest, &dir).err()));
+        rx.recv_timeout(std::time::Duration::from_secs(60))
+            .expect("ArtifactSet::load blocked")
+    }
+
     #[cfg(unix)]
     #[test]
-    fn decodes_the_same_bytes_it_hashes() {
+    fn opens_manifest_paths_only_as_regular_files_inside_the_bundle() {
         let (pk, arcs) = setup(8);
-        let (other, _) = setup(8);
         let (dir, manifest) = write_bundle(&pk, &arcs);
-        let fifo = dir.join("pvk.bin");
-        std::fs::remove_file(&fifo).unwrap();
+        let outside = dir.with_extension("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("Groth16Verifier.sol");
+        std::fs::write(&target, b"sol").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("link.sol")).unwrap();
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        let fifo = dir.join("fifo.sol");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
         assert!(made.unwrap().success());
-        let writes = [
-            uncompressed(&prepare_verifying_key(&pk.vk)),
-            uncompressed(&prepare_verifying_key(&other.vk)),
-        ];
-        let writer = {
-            let fifo = fifo.clone();
-            std::thread::spawn(move || {
-                for bytes in writes {
-                    std::fs::write(&fifo, bytes).unwrap();
-                    // Let the reader see EOF before the next open.
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                }
-            })
-        };
 
-        let set = ArtifactSet::load(&manifest, &dir).unwrap();
-        assert_eq!(set.pvk.vk, pk.vk);
-
-        std::fs::read(&fifo).unwrap();
-        writer.join().unwrap();
+        let parent_relative = format!(
+            "../{}/Groth16Verifier.sol",
+            outside.file_name().unwrap().to_str().unwrap()
+        );
+        for path in [
+            target.to_str().unwrap(),
+            &parent_relative,
+            "link.sol",
+            "sub",
+            "",
+            "fifo.sol",
+        ] {
+            let mut manifest = manifest.clone();
+            manifest.artifacts.evm_verifier = Some(ArtifactEntry {
+                path: path.to_string(),
+                sha256: hex::encode(Sha256::digest(b"sol")),
+                size: 3,
+                kind: "test".into(),
+                schema_owner: None,
+                schema_ref: None,
+            });
+            let e = load_error_within_a_minute(manifest, dir.clone());
+            assert!(
+                matches!(e, Some(ArtifactError::UnsafePath { .. })),
+                "{path:?}: {e:?}"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]

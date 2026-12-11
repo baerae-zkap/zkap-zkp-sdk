@@ -1,9 +1,3 @@
-/**
- * A config the host rules cannot use is an INVALID_INPUT error, not a panic
- * that aborts the process. Kept in its own file so ava's per-file worker
- * isolates an abort from the other suites.
- */
-
 import test from 'ava'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -42,8 +36,17 @@ it('k = 0 is rejected by deriveSelector', (t) => {
   t.throws(() => bindings.deriveSelector(cfg, [], ['0', '0', '0', '0']), { code: 'INVALID_INPUT' })
 })
 
-it('limits above 65536 are rejected', (t) => {
-  t.throws(() => bindings.generateAudHash({ ...CONFIG, numAudienceLimit: 65_537 }, ['a']), {
+it('a config number that is not a non-negative safe integer is rejected', (t) => {
+  for (const k of [1.5, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+    t.throws(() => bindings.generateAnchor({ ...CONFIG, k }, secrets(6)), { code: 'INVALID_INPUT' }, `k = ${k}`)
+  }
+  t.throws(() => bindings.generateAudHash({ ...CONFIG, maxAudLen: 155.5 }, ['a']), {
+    code: 'INVALID_INPUT',
+  })
+})
+
+it('limits above the caps are rejected', (t) => {
+  t.throws(() => bindings.generateAudHash({ ...CONFIG, numAudienceLimit: 65 }, ['a']), {
     code: 'INVALID_INPUT',
   })
   t.throws(() => bindings.generateLeafHash({ ...CONFIG, maxIssLen: 1e12 }, 'i', 'AA=='), {

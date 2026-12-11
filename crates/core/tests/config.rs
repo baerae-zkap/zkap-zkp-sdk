@@ -1,6 +1,3 @@
-//! Every host rule that reads a `CircuitConfig` rejects one it cannot use
-//! with `InvalidCircuitConfig`, before indexing or allocating by its numbers.
-
 use serde_json::Value;
 use zkap_zkp_core::{
     derive_selector, generate_anchor, generate_audience_hashes, generate_issuer_key_hash,
@@ -21,8 +18,6 @@ fn secret() -> AnchorSecret {
     }
 }
 
-/// All four config-reading rules, with inputs sized as the config asks
-/// (capped so a bad config cannot make the test itself allocate).
 fn results(cfg: &CircuitConfig) -> Vec<Result<(), ApplicationError>> {
     let n = cfg.n.min(16) as usize;
     let k = cfg.k.min(16) as usize;
@@ -98,23 +93,38 @@ fn configs_the_host_rules_cannot_use_are_rejected() {
             },
         ),
         (
-            "audience slots above 65536",
+            "audience slots above 64",
             CircuitConfig {
-                num_audience_limit: 65_537,
+                num_audience_limit: 65,
                 ..base.clone()
             },
         ),
         (
-            "max_aud_len above 65536",
+            "max_aud_len above 8192",
+            CircuitConfig {
+                max_aud_len: 8_215,
+                ..base.clone()
+            },
+        ),
+        (
+            "max_iss_len above 8192",
+            CircuitConfig {
+                max_iss_len: 8_215,
+                ..base.clone()
+            },
+        ),
+        (
+            "max_aud_len = u64::MAX",
             CircuitConfig {
                 max_aud_len: u64::MAX,
                 ..base.clone()
             },
         ),
         (
-            "max_iss_len above 65536",
+            "65536 audience slots of 65534 bytes",
             CircuitConfig {
-                max_iss_len: 65_567,
+                num_audience_limit: 65_536,
+                max_aud_len: 65_534,
                 ..base.clone()
             },
         ),
@@ -127,6 +137,18 @@ fn configs_the_host_rules_cannot_use_are_rejected() {
             );
         }
     }
+}
+
+#[test]
+fn configs_at_the_caps_pass() {
+    let cfg = CircuitConfig {
+        num_audience_limit: 64,
+        max_aud_len: 8_184,
+        max_iss_len: 8_184,
+        ..release_config()
+    };
+    let [_, _, auds, leaf] = <[_; 4]>::try_from(results(&cfg)).unwrap();
+    assert!(auds.is_ok() && leaf.is_ok(), "{auds:?} {leaf:?}");
 }
 
 #[test]

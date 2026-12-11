@@ -18,8 +18,6 @@ import * as nodeFacade from '../src/node';
 import * as nodeSyncFacade from '../src/node-sync';
 import type { ProofRequest } from '../src/types';
 
-// The on-chain `getMerklePath()` order: leaf sibling, then bottom to top.
-// The native prover reorders it, so the facades must pass it through as is.
 function onchainRequest(): ProofRequest {
   return {
     manifestDir: '/crs',

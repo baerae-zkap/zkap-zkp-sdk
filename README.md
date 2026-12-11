@@ -21,7 +21,7 @@ React Native apps use `@baerae/zkap-zkp-react-native` directly.
 
 | API | Node.js | WASM | React Native | Notes |
 |-----|---------|------|--------------|-------|
-| `generateHash` | yes | yes | yes | Poseidon hash |
+| `generateHash` | yes | yes | yes | Poseidon hash of a fixed number of field elements (trailing zeros are not distinguished) |
 | `generateAudHash` | yes | yes | yes | Audience hash |
 | `generateAnchor` | yes | yes | yes | Threshold anchor |
 | `deriveSelector` | yes | yes | yes | Anchor slot selector |

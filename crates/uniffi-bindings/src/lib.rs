@@ -1,7 +1,7 @@
 uniffi::setup_scaffolding!();
 
 #[cfg(feature = "wasm-witness")]
-use std::path::{Component, Path};
+use std::path::Path;
 
 #[cfg(feature = "wasm-witness")]
 #[cfg(feature = "wasm-witness")]
@@ -15,8 +15,8 @@ use zkap_zkp_core::{
 };
 #[cfg(feature = "wasm-witness")]
 use zkap_zkp_core::{
-    prove_bundles, ArtifactSet, Manifest, ProveCredential, ProveRequest, ProveResponse,
-    WitnessBundle,
+    load_circuit_config, prove_bundles, ArtifactSet, Manifest, ProveCredential, ProveRequest,
+    ProveResponse, WitnessBundle,
 };
 
 #[global_allocator]
@@ -208,7 +208,10 @@ pub struct ZkapWitnessBundleFile {
 
 /// Compute a Poseidon hash of one or more field-element strings (hex or decimal).
 ///
-/// Returns the result as a 0x-prefixed hex string.
+/// Returns the result as a 0x-prefixed hex string. An empty list is an error.
+/// The hash does not bind the number of inputs: trailing zero elements are
+/// not distinguished (`["5"]` and `["5", "0"]` hash alike), so fix the count
+/// for each use and do not hash variable-length data with it.
 #[uniffi::export]
 pub fn generate_hash(messages: Vec<String>) -> Result<String, ZkapError> {
     let response = generate_poseidon_hash(HashRequest {
@@ -551,7 +554,7 @@ fn load_witness_input_artifacts(
         std::fs::read(dir.join("manifest.json")).map_err(|e| ZkapError::ApplicationError {
             message: format!("read manifest.json: {e}"),
         })?;
-    let manifest_value: serde_json::Value =
+    let manifest: Manifest =
         serde_json::from_slice(&manifest_bytes).map_err(|e| ZkapError::ApplicationError {
             message: format!("parse manifest.json: {e}"),
         })?;
@@ -559,94 +562,17 @@ fn load_witness_input_artifacts(
     let wasm_bytes = zkap_zkp_prover::load_witness_gen(
         Path::new(witness_gen_path),
         Path::new(sidecar_path),
-        &read_crs_ar1cs_blake3(manifest_dir)?,
+        &manifest.ar1cs_blake3,
     )
     .map_err(|e| ZkapError::ApplicationError {
         message: format!("load_witness_gen: {e}"),
     })?;
-    let config_bytes = read_verified_manifest_artifact(dir, &manifest_value, "circuit_config")?;
     let release_config =
-        serde_json::from_slice(&config_bytes).map_err(|e| ZkapError::ApplicationError {
-            message: format!("parse config.json: {e}"),
+        load_circuit_config(&manifest, dir).map_err(|e| ZkapError::ApplicationError {
+            message: format!("load config.json: {e}"),
         })?;
 
     Ok((release_config, wasm_bytes))
-}
-
-#[cfg(feature = "wasm-witness")]
-fn read_verified_manifest_artifact(
-    dir: &Path,
-    manifest: &serde_json::Value,
-    key: &str,
-) -> Result<Vec<u8>, ZkapError> {
-    let artifact = manifest
-        .get("artifacts")
-        .and_then(|artifacts| artifacts.get(key))
-        .ok_or_else(|| ZkapError::ApplicationError {
-            message: format!("manifest does not provide required {key} artifact"),
-        })?;
-    let relative_path = artifact
-        .get("path")
-        .and_then(|path| path.as_str())
-        .ok_or_else(|| ZkapError::ApplicationError {
-            message: format!("manifest artifact {key} path missing or not a string"),
-        })?;
-    let expected_sha = artifact
-        .get("sha256")
-        .and_then(|sha| sha.as_str())
-        .ok_or_else(|| ZkapError::ApplicationError {
-            message: format!("manifest artifact {key} sha256 missing or not a string"),
-        })?;
-    let expected_size = artifact.get("size").and_then(|size| size.as_u64());
-    let path = safe_manifest_artifact_path(dir, relative_path)?;
-    let bytes = std::fs::read(&path).map_err(|e| ZkapError::ApplicationError {
-        message: format!("read manifest artifact {key} at {}: {e}", path.display()),
-    })?;
-
-    if let Some(expected_size) = expected_size {
-        if bytes.len() as u64 != expected_size {
-            return Err(ZkapError::ApplicationError {
-                message: format!(
-                    "manifest artifact {key} size mismatch: expected {} bytes, got {} bytes",
-                    expected_size,
-                    bytes.len()
-                ),
-            });
-        }
-    }
-
-    let actual_sha = sha256_hex(&bytes);
-    if !expected_sha.eq_ignore_ascii_case(&actual_sha) {
-        return Err(ZkapError::ApplicationError {
-            message: format!(
-                "manifest artifact {key} sha256 mismatch: expected {}, got {}",
-                expected_sha, actual_sha
-            ),
-        });
-    }
-
-    Ok(bytes)
-}
-
-#[cfg(feature = "wasm-witness")]
-fn safe_manifest_artifact_path(
-    dir: &Path,
-    relative_path: &str,
-) -> Result<std::path::PathBuf, ZkapError> {
-    let path = Path::new(relative_path);
-    if path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
-        return Err(ZkapError::ApplicationError {
-            message: format!("manifest artifact path must be relative: {relative_path}"),
-        });
-    }
-    Ok(dir.join(path))
 }
 
 #[cfg(feature = "wasm-witness")]
