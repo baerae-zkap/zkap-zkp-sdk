@@ -47,6 +47,7 @@ pub fn generate_audience_hashes(
     config: &CircuitConfig,
     request: AudienceHashRequest,
 ) -> Result<AudienceHashResponse, ApplicationError> {
+    config.validate()?;
     let num_audience_limit = config.num_audience_limit as usize;
     if request.audiences.len() > num_audience_limit {
         return Err(ApplicationError::AudienceLimitExceeded {
@@ -87,6 +88,7 @@ pub fn generate_issuer_key_hash(
     config: &CircuitConfig,
     request: IssuerKeyHashRequest,
 ) -> Result<IssuerKeyHashResponse, ApplicationError> {
+    config.validate()?;
     let iss_quoted = format!("\"{}\"", request.issuer);
     let iss_limbs = str_to_limbs(&iss_quoted, config.max_iss_len as usize, PAD_CHAR as u8)
         .map_err(ApplicationError::TextEncodingError)?;

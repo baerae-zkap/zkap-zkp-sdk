@@ -56,7 +56,14 @@ impl From<&Proof<E>> for ProofComponents {
     }
 }
 
-/// Public inputs equal across the batch, taken from the first proof.
+/// Public inputs per proof: `[hanchor, h_a, root, h_sign_user_op, jwt_exp,
+/// partial_rhs, lhs, h_aud_list]`.
+const NUM_PUBLIC_INPUTS: usize = 8;
+
+/// Indices of the public inputs every proof of a batch shares.
+const SHARED_INPUTS: [usize; 6] = [0, 1, 2, 3, 6, 7];
+
+/// Public inputs equal across the batch.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SharedPublicInputs {
     /// Index 0.
@@ -88,18 +95,26 @@ pub struct ProveResponse {
 }
 
 impl ProveResponse {
-    fn new(proofs: Vec<Proof<E>>, inputs: Vec<Vec<F>>) -> Self {
-        let proofs = proofs.iter().map(ProofComponents::from).collect();
-        let Some(first) = inputs.first() else {
-            return Self {
-                proofs,
-                shared_public_inputs: SharedPublicInputs::default(),
-                jwt_exp: vec![],
-                verification_rhs: vec![],
-            };
+    /// Fails on an empty batch and on proofs whose shared inputs differ.
+    fn new(proved: &[(Proof<E>, [F; NUM_PUBLIC_INPUTS])]) -> Result<Self, ApplicationError> {
+        let Some((_, first)) = proved.first() else {
+            return Err(ApplicationError::InvalidFormat(
+                "prove_bundles: no witness bundles to prove".into(),
+            ));
         };
-        Self {
-            proofs,
+        if let Some(i) = proved
+            .iter()
+            .position(|(_, inputs)| SHARED_INPUTS.iter().any(|&j| inputs[j] != first[j]))
+        {
+            return Err(ApplicationError::ProofGenerationFailed(format!(
+                "proof {i} does not share public inputs {SHARED_INPUTS:?} with proof 0"
+            )));
+        }
+        Ok(Self {
+            proofs: proved
+                .iter()
+                .map(|(p, _)| ProofComponents::from(p))
+                .collect(),
             shared_public_inputs: SharedPublicInputs {
                 hanchor: field_to_hex(first[0]),
                 h_a: field_to_hex(first[1]),
@@ -108,21 +123,32 @@ impl ProveResponse {
                 lhs: field_to_hex(first[6]),
                 h_aud_list: field_to_hex(first[7]),
             },
-            jwt_exp: inputs.iter().map(|v| field_to_hex(v[4])).collect(),
-            verification_rhs: inputs.iter().map(|v| field_to_hex(v[5])).collect(),
-        }
+            jwt_exp: proved.iter().map(|(_, v)| field_to_hex(v[4])).collect(),
+            verification_rhs: proved.iter().map(|(_, v)| field_to_hex(v[5])).collect(),
+        })
     }
 }
 
 /// Prove every bundle (rayon-parallel, order kept) against the loaded proving
-/// key, verifying each proof against `pk.vk` before returning it.
+/// key, verifying each proof against `pk.vk` before returning it. The public
+/// inputs reported are the ones each proof was verified against,
+/// `full_assignment[1..=8]`; a bundle whose `public_inputs` say otherwise is
+/// rejected.
 pub fn prove_bundles(
     artifact: &ArtifactSet,
     bundles: Vec<WitnessBundle>,
 ) -> Result<ProveResponse, ApplicationError> {
-    let (proofs, inputs): (Vec<Proof<E>>, Vec<Vec<F>>) = bundles
+    let num_instance = artifact.prepared_arcs.num_instance_variables();
+    if num_instance != NUM_PUBLIC_INPUTS + 1 {
+        return Err(ApplicationError::ProofGenerationFailed(format!(
+            "circuit has {} public inputs, expected {NUM_PUBLIC_INPUTS}",
+            num_instance.saturating_sub(1)
+        )));
+    }
+    let proved = bundles
         .into_par_iter()
-        .map(|bundle| {
+        .enumerate()
+        .map(|(i, bundle)| {
             let proof = prove_with_mode::<E, _>(
                 &artifact.pk,
                 &artifact.prepared_arcs,
@@ -133,12 +159,24 @@ pub fn prove_bundles(
             .map_err(|e| {
                 ApplicationError::ProofGenerationFailed(format!("ark_ar1cs::prove_with_mode: {e}"))
             })?;
-            Ok((proof, bundle.public_inputs))
+            let inputs: [F; NUM_PUBLIC_INPUTS] = bundle
+                .full_assignment
+                .get(1..num_instance)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| {
+                    ApplicationError::ProofGenerationFailed(format!(
+                        "witness bundle {i}: assignment has no {NUM_PUBLIC_INPUTS} public inputs"
+                    ))
+                })?;
+            if bundle.public_inputs != inputs {
+                return Err(ApplicationError::ProofGenerationFailed(format!(
+                    "witness bundle {i}: public_inputs differ from the proven assignment"
+                )));
+            }
+            Ok((proof, inputs))
         })
-        .collect::<Result<Vec<_>, ApplicationError>>()?
-        .into_iter()
-        .unzip();
-    Ok(ProveResponse::new(proofs, inputs))
+        .collect::<Result<Vec<_>, ApplicationError>>()?;
+    ProveResponse::new(&proved)
 }
 
 /// Groth16-verify `proof` against the 8 public inputs (no leading 1).
@@ -402,4 +440,135 @@ fn read_ar1cs_trailer(path: &Path) -> Result<[u8; 32], ArtifactError> {
     let mut trailer = [0u8; 32];
     file.read_exact(&mut trailer).map_err(|e| io_err(path, e))?;
     Ok(trailer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ark_ar1cs::format::{ArcsFile, ConstraintMatrices, CurveId};
+    use ark_ff::{One, Zero};
+    use ark_groth16::prepare_verifying_key;
+    use ark_relations::gr1cs::{
+        ConstraintSynthesizer, ConstraintSystem, ConstraintSystemRef, OptimizationGoal,
+        SynthesisError, SynthesisMode, Variable,
+    };
+
+    /// `n` public inputs, each bound by `x * 1 = x`.
+    struct PublicInputs(usize);
+
+    impl ConstraintSynthesizer<F> for PublicInputs {
+        fn generate_constraints(self, cs: ConstraintSystemRef<F>) -> Result<(), SynthesisError> {
+            for _ in 0..self.0 {
+                let x = cs.new_input_variable(|| Ok(F::zero()))?;
+                cs.enforce_r1cs_constraint(|| x.into(), || Variable::One.into(), || x.into())?;
+            }
+            Ok(())
+        }
+    }
+
+    /// A real Groth16 setup of [`PublicInputs`] with `n` inputs.
+    fn artifact(n: usize) -> ArtifactSet {
+        let pk =
+            Groth16::<E>::generate_random_parameters_with_reduction(PublicInputs(n), &mut OsRng)
+                .unwrap();
+        let cs = ConstraintSystem::<F>::new_ref();
+        cs.set_optimization_goal(OptimizationGoal::Constraints);
+        cs.set_mode(SynthesisMode::Setup);
+        PublicInputs(n).generate_constraints(cs.clone()).unwrap();
+        cs.finalize();
+        let matrices = ConstraintMatrices::from_cs(&cs).unwrap();
+        let arcs = ArcsFile::from_matrices(CurveId::Bls12_381, &matrices).unwrap();
+        let cfg = serde_json::from_str(
+            r#"{"max_jwt_b64_len":0,"max_payload_b64_len":0,"max_aud_len":0,"max_exp_len":0,
+                "max_iss_len":0,"max_nonce_len":0,"max_sub_len":0,"n":1,"k":1,"tree_height":0,
+                "num_audience_limit":1,"claims":[],"forbidden_string":""}"#,
+        )
+        .unwrap();
+        ArtifactSet {
+            pvk: prepare_verifying_key(&pk.vk),
+            pk,
+            prepared_arcs: arcs.prepare(),
+            cfg,
+            witness_gen_wasm: None,
+        }
+    }
+
+    fn fields(values: &[u64]) -> Vec<F> {
+        values.iter().map(|&v| F::from(v)).collect()
+    }
+
+    /// A bundle whose assignment carries `inputs` and which reports `reported`.
+    fn bundle(inputs: &[u64], reported: &[u64]) -> WitnessBundle {
+        WitnessBundle {
+            full_assignment: [vec![F::one()], fields(inputs)].concat(),
+            public_inputs: fields(reported),
+        }
+    }
+
+    fn hex(v: u64) -> String {
+        field_to_hex(F::from(v))
+    }
+
+    const A: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    const B: [u64; 8] = [1, 2, 3, 4, 50, 60, 7, 8];
+
+    #[test]
+    fn reports_the_inputs_each_proof_was_verified_against() {
+        let r = prove_bundles(&artifact(8), vec![bundle(&A, &A), bundle(&B, &B)]).unwrap();
+        assert_eq!(r.proofs.len(), 2);
+        assert_eq!(
+            r.shared_public_inputs,
+            SharedPublicInputs {
+                hanchor: hex(1),
+                h_a: hex(2),
+                root: hex(3),
+                h_sign_user_op: hex(4),
+                lhs: hex(7),
+                h_aud_list: hex(8),
+            }
+        );
+        assert_eq!(r.jwt_exp, [hex(5), hex(50)]);
+        assert_eq!(r.verification_rhs, [hex(6), hex(60)]);
+    }
+
+    #[test]
+    fn rejects_a_bundle_whose_reported_inputs_are_not_the_proven_ones() {
+        let lie = [9, 2, 3, 4, 5, 6, 7, 8];
+        let r = prove_bundles(&artifact(8), vec![bundle(&A, &lie)]);
+        assert!(
+            matches!(r, Err(ApplicationError::ProofGenerationFailed(_))),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_proofs_that_do_not_share_the_shared_inputs() {
+        let other_root = [1, 2, 33, 4, 5, 6, 7, 8];
+        let r = prove_bundles(
+            &artifact(8),
+            vec![bundle(&A, &A), bundle(&other_root, &other_root)],
+        );
+        assert!(
+            matches!(r, Err(ApplicationError::ProofGenerationFailed(_))),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_empty_batch() {
+        let r = prove_bundles(&artifact(8), vec![]);
+        assert!(
+            matches!(r, Err(ApplicationError::InvalidFormat(_))),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_a_circuit_without_eight_public_inputs() {
+        let r = prove_bundles(&artifact(2), vec![bundle(&[1, 2], &[1, 2])]);
+        assert!(
+            matches!(r, Err(ApplicationError::ProofGenerationFailed(_))),
+            "{r:?}"
+        );
+    }
 }

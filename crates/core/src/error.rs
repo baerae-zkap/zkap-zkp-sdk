@@ -8,6 +8,10 @@ pub enum ApplicationError {
     #[error("{0}")]
     InvalidFormat(String),
 
+    /// A `CircuitConfig` number outside what the host rules accept.
+    #[error("invalid circuit config: {0}")]
+    InvalidCircuitConfig(String),
+
     /// Anchor scheme failure while building the anchor.
     #[error("Cryptographic operation failed: {0}")]
     CryptographicError(String),

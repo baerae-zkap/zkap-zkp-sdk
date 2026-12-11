@@ -47,6 +47,7 @@ pub fn generate_anchor(
     config: &CircuitConfig,
     request: GenerateAnchorRequest,
 ) -> Result<GenerateAnchorResponse, ApplicationError> {
+    config.validate()?;
     let expected = config.n as usize;
     let got = request.secrets.len();
     if got != expected {
@@ -81,6 +82,7 @@ pub fn derive_selector(
     secrets: &[AnchorSecret],
     anchor_evaluations: &[String],
 ) -> Result<Vec<u8>, ApplicationError> {
+    config.validate()?;
     let expected = (config.n - config.k + 1) as usize;
     if anchor_evaluations.len() != expected {
         return Err(ApplicationError::AnchorEvaluationCount {
@@ -313,9 +315,6 @@ struct VandermondeMatrix {
 
 impl VandermondeMatrix {
     fn new(n: usize, k: usize) -> Self {
-        if k > n {
-            panic!("k must be less than or equal to n");
-        }
         let m = n - k + 1;
         let matrix = (0..m)
             .map(|i| {

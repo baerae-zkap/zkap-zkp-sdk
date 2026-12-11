@@ -39,4 +39,5 @@ prove = [
 ]
 
 [dev-dependencies]
+ark-relations = "0.6"
 serde_json = "1"

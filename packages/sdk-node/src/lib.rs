@@ -57,6 +57,7 @@ fn classify(e: &ApplicationError) -> ZkpErrorCode {
         | E::SelectorSecretCount { .. }
         | E::AnchorEvaluationCount { .. } => ZkpErrorCode::DimensionMismatch,
         E::InvalidFormat(_)
+        | E::InvalidCircuitConfig(_)
         | E::InvalidFieldElement { .. }
         | E::AudienceLimitExceeded { .. }
         | E::InvalidClaimValue { .. }
@@ -916,6 +917,48 @@ pub struct JsVerifyOutput {
 /// was tampered with after prove() still fails here.
 #[napi]
 pub fn verify(manifest_dir: String, proof_output: JsProofOutput) -> napi::Result<JsVerifyOutput> {
+    let k = proof_output.proofs.len();
+    if k == 0 {
+        return Err(napi::Error::from_reason("verify: proof_output has no proofs"));
+    }
+    if proof_output.partial_rhs_list.len() != k || proof_output.jwt_exp_list.len() != k {
+        return Err(napi::Error::from_reason(format!(
+            "proof_output shape mismatch: proofs.len()={k}, partial_rhs_list.len()={}, jwt_exp_list.len()={}",
+            proof_output.partial_rhs_list.len(),
+            proof_output.jwt_exp_list.len(),
+        )));
+    }
+    let shared: [F; 6] = proof_output
+        .shared_inputs
+        .iter()
+        .map(|s| fr_from_hex(s))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| napi::Error::from_reason(format!("parse shared_inputs: {e}")))?
+        .try_into()
+        .map_err(|v: Vec<F>| {
+            napi::Error::from_reason(format!(
+                "proof_output.shared_inputs must have 6 entries, got {}",
+                v.len()
+            ))
+        })?;
+    let batch = (0..k)
+        .map(|i| {
+            let proof = zkap_zkp_prover::proof_from_words(&proof_output.proofs[i])
+                .map_err(|e| format!("parse proofs[{i}]: {e}"))?;
+            let jwt_exp = fr_from_hex(&proof_output.jwt_exp_list[i])
+                .map_err(|e| format!("parse jwt_exp_list[{i}]: {e}"))?;
+            let partial_rhs = fr_from_hex(&proof_output.partial_rhs_list[i])
+                .map_err(|e| format!("parse partial_rhs_list[{i}]: {e}"))?;
+            // Instance layout: [hanchor, h_a, root, h_sign_user_op, jwt_exp, partial_rhs, lhs, h_aud_list].
+            let [hanchor, h_a, root, h_sign_user_op, lhs, h_aud_list] = shared;
+            Ok((
+                proof,
+                [hanchor, h_a, root, h_sign_user_op, jwt_exp, partial_rhs, lhs, h_aud_list],
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map_err(napi::Error::from_reason)?;
+
     let dir = Path::new(&manifest_dir);
     let manifest_bytes = std::fs::read(dir.join("manifest.json"))
         .map_err(|e| napi::Error::from_reason(format!("read manifest.json: {e}")))?;
@@ -924,39 +967,11 @@ pub fn verify(manifest_dir: String, proof_output: JsProofOutput) -> napi::Result
     let artifact_set = ArtifactSet::load_unsigned(&manifest, dir)
         .map_err(|e| napi::Error::from_reason(format!("ArtifactSet::load_unsigned: {e}")))?;
 
-    let k = proof_output.proofs.len();
-    if proof_output.partial_rhs_list.len() != k || proof_output.jwt_exp_list.len() != k {
-        return Err(napi::Error::from_reason(format!(
-            "proof_output shape mismatch: proofs.len()={k}, partial_rhs_list.len()={}, jwt_exp_list.len()={}",
-            proof_output.partial_rhs_list.len(),
-            proof_output.jwt_exp_list.len(),
-        )));
-    }
-    if proof_output.shared_inputs.len() != 6 {
-        return Err(napi::Error::from_reason(format!(
-            "proof_output.shared_inputs must have 6 entries, got {}",
-            proof_output.shared_inputs.len()
-        )));
-    }
-
-    let mut results = Vec::with_capacity(k);
-    for i in 0..k {
-        let proof = zkap_zkp_prover::proof_from_words(&proof_output.proofs[i])
-            .map_err(|e| napi::Error::from_reason(format!("parse proofs[{i}]: {e}")))?;
-        let pub_inputs = canonical_public_inputs(
-            &proof_output.shared_inputs,
-            &proof_output.jwt_exp_list[i],
-            &proof_output.partial_rhs_list[i],
-        )
-        .map_err(|e| napi::Error::from_reason(format!("parse public_inputs[{i}]: {e}")))?;
-
-        // A verifier-level error (malformed inputs) collapses to `false`
-        // here, matching the pre-migration `unwrap_or(false)` semantics:
-        // the proof simply did not verify against this verifier.
-        let ok = service_verify(&artifact_set, &proof, &pub_inputs).unwrap_or(false);
-        results.push(ok);
-    }
-
+    // A verifier error (malformed inputs) is a failed verification.
+    let results: Vec<bool> = batch
+        .iter()
+        .map(|(proof, inputs)| service_verify(&artifact_set, proof, inputs).unwrap_or(false))
+        .collect();
     let all_valid = results.iter().all(|x| *x);
     Ok(JsVerifyOutput { results, all_valid })
 }
@@ -980,27 +995,6 @@ fn fr_from_hex(s: &str) -> Result<F, String> {
         return Err(format!("public input {s:?} is not a canonical Fr (>= r)"));
     }
     Ok(fr)
-}
-
-fn canonical_public_inputs(
-    shared: &[String],
-    jwt_exp: &str,
-    partial_rhs: &str,
-) -> Result<Vec<F>, String> {
-    // Shared layout in JsProofOutput.shared_inputs:
-    //   [hanchor(0), h_a(1), root(2), h_sign_user_op(3), lhs(4), h_aud_list(5)]
-    // Canonical 8-element instance layout per `ProveResponse::public_inputs_for`:
-    //   [hanchor, h_a, root, h_sign_user_op, jwt_exp[i], partial_rhs[i], lhs, h_aud_list]
-    Ok(vec![
-        fr_from_hex(&shared[0])?,
-        fr_from_hex(&shared[1])?,
-        fr_from_hex(&shared[2])?,
-        fr_from_hex(&shared[3])?,
-        fr_from_hex(jwt_exp)?,
-        fr_from_hex(partial_rhs)?,
-        fr_from_hex(&shared[4])?,
-        fr_from_hex(&shared[5])?,
-    ])
 }
 
 /// Run `synthesize_witness` inside a wasmtime instance hosting

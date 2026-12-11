@@ -3133,6 +3133,7 @@ dependencies = [
  "ark-crypto-primitives",
  "ark-ff",
  "ark-groth16",
+ "ark-relations",
  "ark-serialize",
  "base64",
  "hex",

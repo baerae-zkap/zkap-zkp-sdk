@@ -30,6 +30,7 @@ fn error_code(e: &ApplicationError) -> &'static str {
         | ApplicationError::SelectorSecretCount { .. }
         | ApplicationError::AnchorEvaluationCount { .. } => "DIMENSION_MISMATCH",
         ApplicationError::InvalidFormat(_)
+        | ApplicationError::InvalidCircuitConfig(_)
         | ApplicationError::InvalidFieldElement { .. }
         | ApplicationError::AudienceLimitExceeded { .. }
         | ApplicationError::InvalidClaimValue { .. }

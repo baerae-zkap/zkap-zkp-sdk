@@ -286,6 +286,14 @@ itWithCrs('prove: merkle_leaf_idx out of range throws', (t) => {
   t.throws(() => prove(cfg, req), { instanceOf: Error })
 })
 
+itWithCrs('verify: an empty batch is an error, whatever its shared inputs', (t) => {
+  const timing = { loadMs: 0, synthesizeMs: 0, proveMs: 0, totalMs: 0, backend: '', proofMode: '' }
+  for (const sharedInputs of [Array(6).fill(ZERO_FE), ['not-hex', 'x', 'x', 'x', 'x', 'x']]) {
+    const empty = { proofs: [], sharedInputs, partialRhsList: [], jwtExpList: [], timing }
+    t.throws(() => verify(MANIFEST_DIR, empty), { instanceOf: Error })
+  }
+})
+
 // ---------------------------------------------------------------------------
 // 4. Happy path (opt-in, fixture-driven, release witness wasm)
 // ---------------------------------------------------------------------------
