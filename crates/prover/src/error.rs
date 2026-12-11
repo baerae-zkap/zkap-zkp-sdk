@@ -67,5 +67,5 @@ pub enum ReleaseError {
     /// ([`load_witness_gen`](crate::load_witness_gen)) failed to parse,
     /// validate, or gate (sha256 mismatch / incompatible CRS shape).
     #[error("witness_gen sidecar: {0}")]
-    Sidecar(#[from] zkap_service::SidecarError),
+    Sidecar(#[from] zkap_zkp_core::SidecarError),
 }

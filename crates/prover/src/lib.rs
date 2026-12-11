@@ -1,17 +1,18 @@
 //! ZKAP release staging utilities.
 //!
-//! Native proof generation runs through the `zkap-service` façade:
-//! downstream SDKs load `zkap_service::ArtifactSet` and call
-//! `zkap_service::prove_bundles(..., PreflightMode::VerifyAfter)` /
-//! `zkap_service::verify(...)`. `ark-ar1cs` is an internal detail of the
-//! façade, no longer a direct SDK dependency. This crate only stages flat
-//! zkap-circuit release bundles into manifest-compatible directories.
+//! Native proof generation runs through `zkap-zkp-core`: the bindings load
+//! `zkap_zkp_core::ArtifactSet` and call `zkap_zkp_core::prove_bundles` /
+//! `zkap_zkp_core::verify`. This crate only stages flat zkap-circuit release
+//! bundles into manifest-compatible directories, and holds the wire formats
+//! the node and mobile bindings share.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 mod error;
 mod release;
+mod wire;
 
 pub use error::ReleaseError;
 pub use release::{load_release, load_witness_gen, LoadedRelease};
+pub use wire::{decode_witness_bundles, proof_from_words, proof_words};

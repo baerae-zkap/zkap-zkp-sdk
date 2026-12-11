@@ -232,7 +232,7 @@ describe('@baerae/zkap-zkp-node • prove', function () {
         const out = prove(fixture!.config, req)
         const k = fixture!.config.k
         expect(out.proofs).to.be.an('array').with.length(k)
-        for (const p of out.proofs) expect(p).to.have.length(8)
+        for (const p of out.proofs) expect(p).to.have.length(16)
         expect(out.sharedInputs).to.have.length(6)
         expect(out.partialRhsList).to.have.length(k)
         expect(out.jwtExpList).to.have.length(k)

@@ -678,7 +678,8 @@ public func FfiConverterTypeZkapCircuitConfig_lower(_ value: ZkapCircuitConfig) 
 
 public struct ZkapProofOutput: Equatable, Hashable {
     /**
-     * Solidity-compatible proof components per credential: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]
+     * Per credential, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
+     * A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
      */
     public var proofs: [[String]]
     public var sharedInputs: [String]
@@ -689,7 +690,8 @@ public struct ZkapProofOutput: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
-         * Solidity-compatible proof components per credential: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]
+         * Per credential, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
+         * A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
          */proofs: [[String]], sharedInputs: [String], partialRhsList: [String], jwtExpList: [String]) {
         self.proofs = proofs
         self.sharedInputs = sharedInputs

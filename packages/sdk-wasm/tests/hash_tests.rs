@@ -60,7 +60,7 @@ fn dummy_pk_b64() -> String {
     STANDARD.encode(vec![0xffu8; 256])
 }
 
-/// Assert a string matches `0x` + 64 lowercase hex chars (BN254 field element).
+/// Assert a string matches `0x` + 64 lowercase hex chars (BLS12-381 Fr element).
 fn assert_hex256(s: &str) {
     assert!(s.starts_with("0x"), "Expected 0x prefix, got: {s}");
     let hex = &s[2..];

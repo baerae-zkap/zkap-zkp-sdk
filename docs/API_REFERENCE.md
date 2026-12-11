@@ -552,7 +552,7 @@ Requires a manifest-backed CRS/proving bundle on disk.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `proofs` | `string[][]` | Solidity-compatible proof per JWT: `[ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]` |
+| `proofs` | `string[][]` | Per JWT, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words: A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo) |
 | `sharedInputs` | `string[]` | Public inputs shared across all JWTs (decimal strings) |
 | `partialRhsList` | `string[]` | `partial_rhs` per JWT (decimal string) |
 | `jwtExpList` | `string[]` | `jwt_exp` per JWT (decimal string) |

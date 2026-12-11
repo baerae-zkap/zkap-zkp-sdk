@@ -211,7 +211,7 @@ itLR('(a) loadRelease({shape: "1-of-1"}) returns staged CRS-only bundle', (t) =>
 
   const manifest = JSON.parse(result.manifestJson) as Record<string, unknown>
   t.is(manifest['manifest_version'], '1')
-  t.is(manifest['curve'], 'bn254')
+  t.is(manifest['curve'], 'bls12-381')
 })
 
 // ---------------------------------------------------------------------------

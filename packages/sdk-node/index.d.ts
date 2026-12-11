@@ -106,20 +106,23 @@ export interface JsProofRequest {
    * `witness_gen_path`, decoupled from the CRS `manifest_dir`.
    */
   witnessGenSidecarPath: string
-  /** Randomness salt — BN254 Fr (hex/decimal). */
+  /** Randomness salt — BLS12-381 Fr (hex/decimal). */
   random: string
-  /** Hash of the signed user-op payload — BN254 Fr (hex/decimal). */
+  /** Hash of the signed user-op payload — BLS12-381 Fr (hex/decimal). */
   hSignUserOp: string
   /** Anchor polynomial evaluations (length = `config.n - config.k + 1`). */
   anchor: Array<string>
-  /** Issuer-key Merkle tree root — BN254 Fr (hex/decimal). */
+  /** Issuer-key Merkle tree root — BLS12-381 Fr (hex/decimal). */
   merkleRoot: string
   /** One entry per JWT credential; length must equal `config.k`. */
   credentials: Array<JsProveCredential>
 }
 /** Output of `prove`: Solidity-compatible proof strings and split public inputs per JWT. */
 export interface JsProofOutput {
-  /** Solidity-compatible proof strings per proof: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy] */
+  /**
+   * Per proof, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
+   * A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
+   */
   proofs: Array<Array<string>>
   /** Public inputs shared across all JWTs (indices 0,1,2,3,6,7) as decimal strings */
   sharedInputs: Array<string>
@@ -245,10 +248,9 @@ export declare function prepareProver(manifestDir: string, witnessGenPath: strin
  * Loads the manifest-validated CRS bundle from `request.manifest_dir`,
  * runs witness synthesis inside the release-provided `witness_gen.wasm`,
  * then routes the synthesized bundles through the
- * `zkap_service::prove_bundles(..., PreflightMode::VerifyAfter)` façade,
- * which proves each bundle (rayon-parallel, order-preserving) against
- * the bundled proving key and prepared matrices and assembles the
- * canonical `ProveResponse`.
+ * `zkap_zkp_core::prove_bundles` façade, which proves each bundle
+ * (rayon-parallel, order-preserving) against the bundled proving key and
+ * prepared matrices and assembles the canonical `ProveResponse`.
  */
 export declare function prove(config: JsCircuitConfig, request: JsProofRequest): JsProofOutput
 /** Inputs for `loadRelease`. */
@@ -318,12 +320,12 @@ export interface JsVerifyOutput {
  * Verify a batch of proofs produced by `prove` against the
  * `PreparedVerifyingKey` registered in `manifestDir`'s
  * `manifest.json` (`pvk.bin`). The function does no synthesize work;
- * it parses the Solidity-shaped `proofs[i]` (8 hex field strings,
- * layout `[ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]`), recomposes
+ * it parses `proofs[i]` (the 16 on-chain words `prove` returns, rejecting
+ * non-canonical Fp and points off the BLS12-381 subgroup), recomposes
  * the canonical 8-element public-input vector
  * `[hanchor, h_a, root, h_sign_user_op, jwt_exp[i], partial_rhs[i],
  *   lhs, h_aud_list]` from `proofOutput`, and runs
- * `zkap_service::verify` (which wraps the bundled prepared verifying
+ * `zkap_zkp_core::verify` (which wraps the bundled prepared verifying
  * key) against every entry, so this crate never borrows `pvk` directly.
  *
  * `manifestDir` is the same path used by `prove`. The manifest

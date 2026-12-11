@@ -2,10 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
-use zkap_service::error::ApplicationError;
-use zkap_service::{
+use zkap_zkp_core::{
     generate_anchor as service_generate_anchor, generate_audience_hashes, generate_issuer_key_hash,
-    generate_poseidon_hash, AnchorSecret, AudienceHashRequest, CircuitConfig,
+    generate_poseidon_hash, AnchorSecret, ApplicationError, AudienceHashRequest, CircuitConfig,
     GenerateAnchorRequest, HashRequest, IssuerKeyHashRequest,
 };
 
@@ -20,7 +19,7 @@ fn coded_err(code: &str, message: &str) -> JsValue {
     err.into()
 }
 
-/// Map a zkap-service error to its `error.code` value.
+/// Map a core error to its `error.code` value.
 ///
 /// Mirrors `classify` in packages/sdk-node/src/lib.rs — keep the two in sync
 /// (locked by the shared golden tests in golden/anchor-vectors.json).
@@ -39,9 +38,7 @@ fn error_code(e: &ApplicationError) -> &'static str {
         | ApplicationError::InvalidClaimValue { .. }
         | ApplicationError::InvalidBase64(_)
         | ApplicationError::InvalidRsaModulus(_)
-        | ApplicationError::FieldParsingError(_)
-        | ApplicationError::TextEncodingError(_)
-        | ApplicationError::ParseError(_) => "INVALID_INPUT",
+        | ApplicationError::TextEncodingError(_) => "INVALID_INPUT",
         _ => "GenericFailure",
     }
 }
@@ -226,7 +223,7 @@ pub fn derive_selector(
         })
         .collect();
 
-    let selector = zkap_service::derive_selector(&params, &native_secrets, &anchor_evaluations)
+    let selector = zkap_zkp_core::derive_selector(&params, &native_secrets, &anchor_evaluations)
         .map_err(app_err)?;
 
     let selector: Vec<u32> = selector.into_iter().map(u32::from).collect();

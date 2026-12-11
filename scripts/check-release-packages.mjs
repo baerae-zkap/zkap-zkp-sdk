@@ -104,7 +104,7 @@ function checkLocalCargoPatches() {
         'Cargo.toml',
       ),
     }))
-    .filter((patch) => patch.name === 'zkap-service' || patch.name === 'ark-ar1cs')
+    .filter((patch) => patch.name === 'ark-ar1cs')
 
   if (patches.length === 0) return
 

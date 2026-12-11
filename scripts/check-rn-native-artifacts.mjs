@@ -110,6 +110,7 @@ function collectTrackedSourceFiles() {
       'ls-files',
       'Cargo.toml',
       'Cargo.lock',
+      'crates/core',
       'crates/prover',
       'crates/uniffi-bindings',
       'packages/sdk-react-native/ios/include',

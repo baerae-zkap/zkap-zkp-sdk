@@ -45,7 +45,7 @@ const it = binaryMissing ? test.skip : test
 
 // Values match the integration test fixture in zkap-circuit/tests/groth16_integration.rs.
 // Lengths (max_iss_len, max_sub_len, etc.) must be multiples of 31 bytes
-// (BN254 scalar field limb width: (254-1)/8 = 31).
+// (BLS12-381 scalar field limb width: (255-1)/8 = 31).
 const DEFAULT_CONFIG = {
   maxJwtB64Len: 1024,
   maxPayloadB64Len: 640,

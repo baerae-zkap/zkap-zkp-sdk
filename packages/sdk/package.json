@@ -55,7 +55,7 @@
     "groth16",
     "poseidon",
     "zkap",
-    "bn254",
+    "bls12-381",
     "zero-knowledge"
   ],
   "repository": {

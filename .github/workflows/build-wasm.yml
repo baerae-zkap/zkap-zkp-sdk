@@ -2,19 +2,21 @@ name: Build WASM
 
 # Tag pushes intentionally do NOT trigger this workflow: release.yml builds
 # its own wasm bundle and never consumes this artifact. Path filters skip the
-# build for changes that cannot affect it (sdk-wasm has no path deps on
-# crates/ — it pulls zkap-service via the workspace git pin in Cargo.toml).
+# build for changes that cannot affect it (sdk-wasm's only path dep is
+# crates/core).
 on:
   push:
     branches: [main, develop]
     paths:
       - 'packages/sdk-wasm/**'
+      - 'crates/core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/build-wasm.yml'
   pull_request:
     paths:
       - 'packages/sdk-wasm/**'
+      - 'crates/core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/build-wasm.yml'

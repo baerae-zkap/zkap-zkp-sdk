@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING: the SDK is BLS12-381 only.** Host hashing follows the BLS12-381 commit of snp-labs/zkap-circuit (`ce96bb3`): field `F` is BLS12-381 Fr and Poseidon uses the `x5_255_3` constants. Every host hash (`generateHash`, `generateAnchor`, `deriveSelector`, `generateAudHash`, `generateLeafHash`) returns new values, and `prove`/`verify` load only BLS12-381 release bundles. BN254 bundles and BN254 `witness_gen.wasm` no longer load.
+- **BREAKING: `prove` returns each proof as the on-chain verifier's `uint256[16]`**: A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each 48-byte Fp left-padded to 64 bytes and split into (hi, lo) words, as `0x` + 64-hex strings. `verify` takes the same 16 words and throws on a non-canonical Fp or a point outside the BLS12-381 prime-order subgroup.
+- `witness_gen.wasm` output must start with the `ZKWB` header and the BLS12-381 curve id. node and react-native reject other witness bytes before decoding.
+- The SDK no longer depends on any zkap-circuit crate. Host hashing, the anchor and selector, and the Groth16 prove/verify façade live in the new `crates/core` (`zkap-zkp-core`), copied from zkap-circuit `ce96bb3` with identical outputs. The circuit reaches the SDK only as release files, and every circuit number still comes from the release `config.json`.
+
 ## [0.1.14] - 2026-07-23
 
 ### Added

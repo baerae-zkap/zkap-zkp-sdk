@@ -4,23 +4,19 @@ uniffi::setup_scaffolding!();
 use std::path::{Component, Path};
 
 #[cfg(feature = "wasm-witness")]
-use ark_serialize::CanonicalDeserialize;
 #[cfg(feature = "wasm-witness")]
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 #[cfg(feature = "wasm-witness")]
 use sha2::{Digest, Sha256};
-#[cfg(feature = "wasm-witness")]
-use zkap_service::manifest::Manifest;
-#[cfg(feature = "wasm-witness")]
-use zkap_service::WitnessBundle;
-use zkap_service::{
+use zkap_zkp_core::{
     generate_anchor as service_generate_anchor, generate_audience_hashes, generate_issuer_key_hash,
-    generate_poseidon_hash, AnchorSecret, AudienceHashRequest, CircuitConfig,
+    generate_poseidon_hash, AnchorSecret, ApplicationError, AudienceHashRequest, CircuitConfig,
     GenerateAnchorRequest, HashRequest, IssuerKeyHashRequest,
 };
 #[cfg(feature = "wasm-witness")]
-use zkap_service::{
-    prove_bundles, ArtifactSet, PreflightMode, ProveCredential, ProveRequest, ProveResponse,
+use zkap_zkp_core::{
+    prove_bundles, ArtifactSet, Manifest, ProveCredential, ProveRequest, ProveResponse,
+    WitnessBundle,
 };
 
 #[global_allocator]
@@ -36,8 +32,8 @@ pub enum ZkapError {
     ApplicationError { message: String },
 }
 
-impl From<zkap_service::error::ApplicationError> for ZkapError {
-    fn from(e: zkap_service::error::ApplicationError) -> Self {
+impl From<ApplicationError> for ZkapError {
+    fn from(e: ApplicationError) -> Self {
         ZkapError::ApplicationError {
             message: e.to_string(),
         }
@@ -110,7 +106,7 @@ pub struct ZkapProveCredential {
     pub jwt: String,
     /// Base64 of the 256-byte RSA-2048 modulus of the issuer key.
     pub rsa_modulus_b64: String,
-    /// Merkle authentication path siblings — BN254 Fr hex/decimal.
+    /// Merkle authentication path siblings — BLS12-381 Fr hex/decimal.
     pub merkle_path: Vec<String>,
     /// Leaf index in the issuer-key Merkle tree.
     pub merkle_leaf_idx: u64,
@@ -139,13 +135,13 @@ pub struct ZkapProofRequest {
     /// Absolute path to the app-fetched `witness_gen.json` sidecar for
     /// `witness_gen_path`, decoupled from the CRS `manifest_dir`.
     pub witness_gen_sidecar_path: String,
-    /// Randomness salt — BN254 Fr (hex/decimal).
+    /// Randomness salt — BLS12-381 Fr (hex/decimal).
     pub random: String,
-    /// Hash of the signed user-op payload — BN254 Fr (hex/decimal).
+    /// Hash of the signed user-op payload — BLS12-381 Fr (hex/decimal).
     pub h_sign_user_op: String,
     /// Anchor polynomial evaluations (length = `config.n - config.k + 1`).
     pub anchor: Vec<String>,
-    /// Issuer-key Merkle tree root — BN254 Fr (hex/decimal).
+    /// Issuer-key Merkle tree root — BLS12-381 Fr (hex/decimal).
     pub merkle_root: String,
     /// One entry per JWT credential; length must equal `config.k`.
     pub credentials: Vec<ZkapProveCredential>,
@@ -168,7 +164,8 @@ pub struct ZkapAudHashResult {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ZkapProofOutput {
-    /// Solidity-compatible proof components per credential: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]
+    /// Per credential, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
+    /// A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
     pub proofs: Vec<Vec<String>>,
     pub shared_inputs: Vec<String>,
     pub partial_rhs_list: Vec<String>,
@@ -310,7 +307,7 @@ pub fn derive_selector(
     }
 
     let selector =
-        zkap_service::derive_selector(&params, &to_anchor_secrets(secrets), &anchor_evaluations)
+        zkap_zkp_core::derive_selector(&params, &to_anchor_secrets(secrets), &anchor_evaluations)
             .map_err(ZkapError::from)?;
 
     Ok(selector.into_iter().map(u32::from).collect())
@@ -427,8 +424,7 @@ pub fn prove_from_witness_bundle_file(
 /// Loads the manifest-validated CRS bundle from `request.manifest_dir`,
 /// runs witness synthesis inside the release-provided `witness_gen.wasm`,
 /// then routes the synthesized bundles through the
-/// `zkap_service::prove_bundles(..., PreflightMode::VerifyAfter)` façade
-/// against the bundled proving key.
+/// `zkap_zkp_core::prove_bundles` façade against the bundled proving key.
 #[uniffi::export]
 pub fn prove(
     _config: ZkapCircuitConfig,
@@ -744,11 +740,8 @@ fn decode_witness_bundle_bytes(
         }
     }
 
-    Vec::<WitnessBundle>::deserialize_uncompressed(&mut &bytes[..]).map_err(|e| {
-        ZkapError::ApplicationError {
-            message: format!("WitnessBundle CanonicalDeserialize: {e}"),
-        }
-    })
+    zkap_zkp_prover::decode_witness_bundles(bytes)
+        .map_err(|message| ZkapError::ApplicationError { message })
 }
 
 #[cfg(feature = "wasm-witness")]
@@ -756,35 +749,23 @@ fn prove_from_witness_bundles_inner(
     artifact_set: ArtifactSet,
     bundles: Vec<WitnessBundle>,
 ) -> Result<ZkapProofOutput, ZkapError> {
-    // Route the synthesized bundles through the zkap-service façade. The
+    // Route the synthesized bundles through the core façade. The
     // per-bundle rayon parallelism and `ProveResponse` assembly now live
     // inside `prove_bundles`; this crate no longer borrows `pk` /
     // `prepared_arcs` or constructs its own RNG / prove loop.
     let response: ProveResponse =
-        prove_bundles(&artifact_set, bundles, PreflightMode::VerifyAfter).map_err(|e| {
+        prove_bundles(&artifact_set, bundles).map_err(|e| {
             ZkapError::ApplicationError {
                 message: format!("prove_bundles: {e}"),
             }
         })?;
 
-    let proofs_serialized: Vec<Vec<String>> = response
-        .proofs
-        .iter()
-        .map(|p| {
-            vec![
-                p.a[0].clone(),
-                p.a[1].clone(),
-                p.b[0].clone(),
-                p.b[1].clone(),
-                p.b[2].clone(),
-                p.b[3].clone(),
-                p.c[0].clone(),
-                p.c[1].clone(),
-            ]
-        })
-        .collect();
     Ok(ZkapProofOutput {
-        proofs: proofs_serialized,
+        proofs: response
+            .proofs
+            .iter()
+            .map(zkap_zkp_prover::proof_words)
+            .collect(),
         shared_inputs: vec![
             response.shared_public_inputs.hanchor,
             response.shared_public_inputs.h_a,
@@ -823,7 +804,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn synthesize_via_wasm(
     wasm_bytes: &[u8],
     request: &ProveRequest,
-    cfg: &zkap_service::CircuitConfig,
+    cfg: &CircuitConfig,
 ) -> Result<Vec<WitnessBundle>, ZkapError> {
     use wasmi::{Engine, Instance, Memory, Module, Store, TypedFunc};
 
@@ -917,9 +898,7 @@ fn synthesize_via_wasm(
         .read(&store, out_ptr as usize, &mut out)
         .map_err(|e| wasm_err(format!("memory.read(out): {e}")))?;
 
-    let bundles = Vec::<WitnessBundle>::deserialize_uncompressed(&mut &out[..])
-        .map_err(|e| wasm_err(format!("WitnessBundle CanonicalDeserialize: {e}")))?;
-    Ok(bundles)
+    zkap_zkp_prover::decode_witness_bundles(&out).map_err(wasm_err)
 }
 
 #[cfg(test)]
@@ -928,16 +907,12 @@ mod anchor_golden_tests;
 #[cfg(all(test, feature = "wasm-witness"))]
 mod tests {
     use super::*;
-    use ark_serialize::CanonicalSerialize;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    /// `witness_gen.wasm` output for zero bundles: `ZKWB`, BLS12-381 curve
+    /// id, then the `u64 LE` length 0 of the empty `Vec<WitnessBundle>`.
     fn empty_witness_bundle_bytes() -> Vec<u8> {
-        let bundles: Vec<WitnessBundle> = Vec::new();
-        let mut bytes = Vec::new();
-        bundles
-            .serialize_uncompressed(&mut bytes)
-            .expect("empty witness bundle serialization should succeed");
-        bytes
+        [b"ZKWB".as_slice(), &[0x02], &0u64.to_le_bytes()].concat()
     }
 
     fn err_message<T>(result: Result<T, ZkapError>) -> String {
@@ -1051,7 +1026,7 @@ mod tests {
 fn synthesize_via_wasm(
     wasm_bytes: &[u8],
     request: &ProveRequest,
-    cfg: &zkap_service::CircuitConfig,
+    cfg: &CircuitConfig,
 ) -> Result<Vec<WitnessBundle>, ZkapError> {
     use wasmtime::{Engine, Instance, Memory, Module, Store, TypedFunc};
 
@@ -1148,7 +1123,5 @@ fn synthesize_via_wasm(
         .read(&store, out_ptr as usize, &mut out)
         .map_err(|e| wasm_err(format!("memory.read(out): {e}")))?;
 
-    let bundles = Vec::<WitnessBundle>::deserialize_uncompressed(&mut &out[..])
-        .map_err(|e| wasm_err(format!("WitnessBundle CanonicalDeserialize: {e}")))?;
-    Ok(bundles)
+    zkap_zkp_prover::decode_witness_bundles(&out).map_err(wasm_err)
 }

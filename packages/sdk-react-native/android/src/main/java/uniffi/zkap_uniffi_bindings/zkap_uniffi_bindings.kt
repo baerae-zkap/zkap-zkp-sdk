@@ -1143,7 +1143,8 @@ public object FfiConverterTypeZkapCircuitConfig: FfiConverterRustBuffer<ZkapCirc
 
 data class ZkapProofOutput (
     /**
-     * Solidity-compatible proof components per credential: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]
+     * Per credential, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
+     * A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
      */
     var `proofs`: List<List<kotlin.String>>
     , 

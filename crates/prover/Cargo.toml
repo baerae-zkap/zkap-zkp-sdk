@@ -22,11 +22,15 @@ sha2 = "0.10"
 hex = "0.4"
 
 # Per-shape manifest.json parsing for the CRS `ar1cs_blake3` shape id —
-# kept as serde_json::Value so this crate doesn't have to mirror
-# zkap-service's Manifest type evolution.
+# kept as serde_json::Value so this crate doesn't have to mirror the
+# Manifest type evolution.
 serde_json = "1"
 
-# Independently-distributed witness_gen.wasm sidecar type
-# (`WitnessGenSidecar` / `SidecarError`) for `load_witness_gen`. The
-# `manifest` feature is lightweight — it does NOT pull the proving stack.
-zkap-service = { workspace = true, default-features = false, features = ["manifest"] }
+# `WitnessGenSidecar` / `SidecarError` for `load_witness_gen`, and the
+# `WitnessBundle` / `Proof` types the wire formats decode.
+zkap-zkp-core = { path = "../core", features = ["prove"] }
+ark-serialize = "0.6"
+# `wire::proof_from_words` rebuilds BLS12-381 proof points from the
+# on-chain words.
+ark-bls12-381 = "0.6"
+ark-ff = "0.6"

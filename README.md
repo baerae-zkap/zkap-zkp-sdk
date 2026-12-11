@@ -1,6 +1,6 @@
 # zkap-zkp SDK
 
-Zero-Knowledge Proof SDK for Node.js, WebAssembly, and React Native, based on Groth16 (BN254) and Poseidon hash.
+Zero-Knowledge Proof SDK for Node.js, WebAssembly, and React Native, based on Groth16 (BLS12-381) and Poseidon hash.
 
 ## Packages
 

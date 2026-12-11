@@ -334,7 +334,7 @@ function runHappyPath(t: import('ava').ExecutionContext, fixturePath: string): v
   t.true(Array.isArray(out.proofs), 'proofs is an array')
   t.is(out.proofs.length, k, 'one proof per credential')
   for (const p of out.proofs) {
-    t.is(p.length, 8, 'each proof has 8 Solidity field elements')
+    t.is(p.length, 16, 'each proof is the 16-word on-chain uint256[16]')
   }
   t.is(out.sharedInputs.length, 6, 'six shared public inputs')
   t.is(out.partialRhsList.length, k, 'partial_rhs per credential')
@@ -403,6 +403,52 @@ itTamper('verify: rejects a proof whose shared `hanchor` was tampered with', (t)
   const v = verify(fixture.manifestDir, tampered)
   t.false(v.allValid, 'tampered hanchor must drop allValid to false')
   for (const ok of v.results) t.false(ok, 'every proof bound to the tampered hanchor must reject')
+})
+
+// — Malformed proof points: `verify` must reject them, as the on-chain verifier does —
+itTamper('verify: rejects an off-subgroup point and a non-canonical x + p coordinate', (t) => {
+  t.timeout(600_000)
+  const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture
+  const out = prove(fixture.config, {
+    ...fixture.request,
+    manifestDir: fixture.manifestDir,
+    witnessGenPath: fixture.witnessGenPath,
+    witnessGenSidecarPath: fixture.witnessGenSidecarPath,
+  })
+  const word = (v: bigint) => '0x' + v.toString(16).padStart(64, '0')
+  const fpWords = (v: bigint) => [word(v >> 256n), word(v & ((1n << 256n) - 1n))]
+  /** `out` with proof 0's words starting at `at` replaced. */
+  const withWords = (at: number, words: string[]) => {
+    const p = [...out.proofs[0]]
+    p.splice(at, words.length, ...words)
+    return { ...out, proofs: [p, ...out.proofs.slice(1)] }
+  }
+  // (4, y) is on BLS12-381 G1 but outside the r-order subgroup.
+  const offSubgroupG1 = [
+    ...fpWords(4n),
+    ...fpWords(0x0a989badd40d6212b33cffc3f3763e9bc760f988c9926b26da9dd85e928483446346b8ed00e1de5d5ea93e354abe706cn),
+  ]
+  t.throws(() => verify(fixture.manifestDir, withWords(0, offSubgroupG1)), { message: /subgroup/ })
+  const P = 0x1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaabn
+  const ax = (BigInt(out.proofs[0][0]) << 256n) | BigInt(out.proofs[0][1])
+  t.throws(() => verify(fixture.manifestDir, withWords(0, fpWords(ax + P))), { message: /canonical Fp/ })
+})
+
+// — Non-canonical public input: `verify` must reject x + r, as the on-chain verifier does —
+itTamper('verify: rejects a public input encoded as x + r', (t) => {
+  t.timeout(600_000)
+  const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture
+  const out = prove(fixture.config, {
+    ...fixture.request,
+    manifestDir: fixture.manifestDir,
+    witnessGenPath: fixture.witnessGenPath,
+    witnessGenSidecarPath: fixture.witnessGenSidecarPath,
+  })
+  const R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n
+  const plusR = '0x' + (BigInt(out.sharedInputs[0]) + R).toString(16).padStart(64, '0')
+  t.throws(() => verify(fixture.manifestDir, { ...out, sharedInputs: [plusR, ...out.sharedInputs.slice(1)] }), {
+    message: /canonical Fr/,
+  })
 })
 
 // ---------------------------------------------------------------------------

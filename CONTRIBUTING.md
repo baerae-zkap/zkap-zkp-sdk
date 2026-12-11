@@ -55,7 +55,7 @@ cd packages/sdk-wasm && wasm-pack test --node
 1. Fork the repository.
 2. Create a branch: `git checkout -b feat/your-feature`
 3. Run `cargo clippy --workspace -- -D warnings` and fix all warnings.
-4. Run `cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2025-0055` and verify no new advisories.
+4. Run `cargo audit --ignore RUSTSEC-2025-0055` and verify no new advisories.
 5. Run tests and ensure they pass.
 6. Open a PR targeting the `develop` branch.
 

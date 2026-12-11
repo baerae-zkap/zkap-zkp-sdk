@@ -61,7 +61,7 @@ use std::path::{Path, PathBuf};
 
 use fs2::FileExt;
 use sha2::{Digest, Sha256};
-use zkap_service::WitnessGenSidecar;
+use zkap_zkp_core::WitnessGenSidecar;
 
 use crate::error::ReleaseError;
 

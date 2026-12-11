@@ -9,18 +9,15 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ark_bn254::{Fq, Fq2, G1Affine, G2Affine};
-use ark_ff::PrimeField;
-use ark_serialize::CanonicalDeserialize;
+use ark_ff::{BigInteger, PrimeField};
 use napi_derive::napi;
 use sha2::{Digest, Sha256};
-use zkap_service::manifest::Manifest;
-use zkap_service::{
+use zkap_zkp_core::{
     generate_anchor as service_generate_anchor, generate_audience_hashes, generate_issuer_key_hash,
     generate_poseidon_hash, prove_bundles, verify as service_verify, AnchorSecret,
-    ArtifactLoadTiming, ArtifactSet, AudienceHashRequest, CircuitConfig, GenerateAnchorRequest,
-    HashRequest, IssuerKeyHashRequest, PreflightMode, Proof, ProveCredential, ProveRequest,
-    ProveResponse, WitnessBundle, BN254, F,
+    ApplicationError, ArtifactLoadTiming, ArtifactSet, AudienceHashRequest, CircuitConfig,
+    GenerateAnchorRequest, HashRequest, IssuerKeyHashRequest, Manifest, ProveCredential,
+    ProveRequest, ProveResponse, WitnessBundle, F,
 };
 
 struct CachedWitnessModule {
@@ -52,8 +49,8 @@ impl AsRef<str> for ZkpErrorCode {
     }
 }
 
-fn classify(e: &zkap_service::error::ApplicationError) -> ZkpErrorCode {
-    use zkap_service::error::ApplicationError as E;
+fn classify(e: &ApplicationError) -> ZkpErrorCode {
+    use ApplicationError as E;
     match e {
         E::AnchorDimensionMismatch { .. } => ZkpErrorCode::DimensionMismatch,
         E::InvalidFormat(m) if m.contains("No valid selector") => ZkpErrorCode::NoValidSelector,
@@ -66,16 +63,14 @@ fn classify(e: &zkap_service::error::ApplicationError) -> ZkpErrorCode {
         | E::InvalidClaimValue { .. }
         | E::InvalidBase64(_)
         | E::InvalidRsaModulus(_)
-        | E::FieldParsingError(_)
-        | E::TextEncodingError(_)
-        | E::ParseError(_) => ZkpErrorCode::InvalidInput,
+        | E::TextEncodingError(_) => ZkpErrorCode::InvalidInput,
         _ => ZkpErrorCode::GenericFailure,
     }
 }
 
-/// Map a zkap-service error to a coded napi error. Message strings are
+/// Map a core error to a coded napi error. Message strings are
 /// unchanged from the pre-0.1.13 `from_reason` mapping — only `code` is new.
-fn app_err(e: zkap_service::error::ApplicationError) -> napi::Error<ZkpErrorCode> {
+fn app_err(e: ApplicationError) -> napi::Error<ZkpErrorCode> {
     napi::Error::new(classify(&e), e.to_string())
 }
 
@@ -125,7 +120,7 @@ pub struct JsCircuitConfig {
     pub forbidden_string: String,
 }
 
-/// Convert `JsCircuitConfig` into the native `CircuitConfig` used by zkap-service.
+/// Convert `JsCircuitConfig` into the native `CircuitConfig`.
 fn js_config_to_native(c: JsCircuitConfig) -> CircuitConfig {
     CircuitConfig {
         max_jwt_b64_len: c.max_jwt_b64_len as u64,
@@ -147,8 +142,8 @@ fn js_config_to_native(c: JsCircuitConfig) -> CircuitConfig {
 struct CachedProver {
     /// The loaded artifact set. It internally holds the proving key and
     /// prepared `.ar1cs` matrices; proving is routed through
-    /// `zkap_service::prove_bundles(&artifact_set, ...)` and verification
-    /// through `zkap_service::verify(&artifact_set, ...)`, so this crate
+    /// `zkap_zkp_core::prove_bundles(&artifact_set, ...)` and verification
+    /// through `zkap_zkp_core::verify(&artifact_set, ...)`, so this crate
     /// never borrows `pk` / `prepared_arcs` / `pvk` directly.
     artifact_set: ArtifactSet,
     cfg: CircuitConfig,
@@ -223,7 +218,7 @@ fn load_prepared_artifacts(
 
     let cfg = artifact_set.cfg.clone();
     // The loaded `ArtifactSet` already holds the proving key and prepared
-    // matrices internally; cache it whole and let `zkap_service::prove_bundles`
+    // matrices internally; cache it whole and let `zkap_zkp_core::prove_bundles`
     // borrow them. There is no longer a separate field-extraction step.
     let prepared_start = Instant::now();
     let prepared_ms = elapsed_ms(prepared_start);
@@ -514,7 +509,7 @@ pub fn derive_selector(
         })
         .collect();
 
-    let selector = zkap_service::derive_selector(&params, &secrets, &anchor_evaluations)
+    let selector = zkap_zkp_core::derive_selector(&params, &secrets, &anchor_evaluations)
         .map_err(app_err)?;
 
     Ok(selector.into_iter().map(u32::from).collect())
@@ -613,13 +608,13 @@ pub struct JsProofRequest {
     /// Absolute path to the app-fetched `witness_gen.json` sidecar for
     /// `witness_gen_path`, decoupled from the CRS `manifest_dir`.
     pub witness_gen_sidecar_path: String,
-    /// Randomness salt — BN254 Fr (hex/decimal).
+    /// Randomness salt — BLS12-381 Fr (hex/decimal).
     pub random: String,
-    /// Hash of the signed user-op payload — BN254 Fr (hex/decimal).
+    /// Hash of the signed user-op payload — BLS12-381 Fr (hex/decimal).
     pub h_sign_user_op: String,
     /// Anchor polynomial evaluations (length = `config.n - config.k + 1`).
     pub anchor: Vec<String>,
-    /// Issuer-key Merkle tree root — BN254 Fr (hex/decimal).
+    /// Issuer-key Merkle tree root — BLS12-381 Fr (hex/decimal).
     pub merkle_root: String,
     /// One entry per JWT credential; length must equal `config.k`.
     pub credentials: Vec<JsProveCredential>,
@@ -628,7 +623,8 @@ pub struct JsProofRequest {
 /// Output of `prove`: Solidity-compatible proof strings and split public inputs per JWT.
 #[napi(object)]
 pub struct JsProofOutput {
-    /// Solidity-compatible proof strings per proof: [ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]
+    /// Per proof, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
+    /// A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
     pub proofs: Vec<Vec<String>>,
     /// Public inputs shared across all JWTs (indices 0,1,2,3,6,7) as decimal strings
     pub shared_inputs: Vec<String>,
@@ -760,21 +756,10 @@ pub fn prepare_prover(
 }
 
 fn proof_output_from_response(result: ProveResponse, timing: JsProveTiming) -> JsProofOutput {
-    let proofs: Vec<Vec<String>> = result
+    let proofs = result
         .proofs
         .iter()
-        .map(|p| {
-            vec![
-                p.a[0].clone(),
-                p.a[1].clone(),
-                p.b[0].clone(),
-                p.b[1].clone(),
-                p.b[2].clone(),
-                p.b[3].clone(),
-                p.c[0].clone(),
-                p.c[1].clone(),
-            ]
-        })
+        .map(zkap_zkp_prover::proof_words)
         .collect();
 
     JsProofOutput {
@@ -798,10 +783,9 @@ fn proof_output_from_response(result: ProveResponse, timing: JsProveTiming) -> J
 /// Loads the manifest-validated CRS bundle from `request.manifest_dir`,
 /// runs witness synthesis inside the release-provided `witness_gen.wasm`,
 /// then routes the synthesized bundles through the
-/// `zkap_service::prove_bundles(..., PreflightMode::VerifyAfter)` façade,
-/// which proves each bundle (rayon-parallel, order-preserving) against
-/// the bundled proving key and prepared matrices and assembles the
-/// canonical `ProveResponse`.
+/// `zkap_zkp_core::prove_bundles` façade, which proves each bundle
+/// (rayon-parallel, order-preserving) against the bundled proving key and
+/// prepared matrices and assembles the canonical `ProveResponse`.
 #[napi]
 pub fn prove(
     _config: JsCircuitConfig,
@@ -824,7 +808,7 @@ pub fn prove(
     let (bundles, backend, wasm_timing) = (output.bundles, "wasm", Some(output.timing));
     let synthesize_ms = elapsed_ms(synth_start);
 
-    // Route the synthesized bundles through the zkap-service façade. The
+    // Route the synthesized bundles through the core façade. The
     // per-bundle rayon parallelism and `ProveResponse` assembly now live
     // inside `prove_bundles`; this crate no longer borrows `pk` /
     // `prepared_arcs` or runs its own prove loop. The seq-vs-parallel
@@ -834,7 +818,7 @@ pub fn prove(
     // the coarse wall-clock + RSS measure taken around `prove_bundles`;
     // fine-grained per-proof ar1cs timing is no longer available.
     let (result, prove_ms, prove_rss) = measure_timed_with_peak_rss(|| {
-        prove_bundles(&prepared.artifact_set, bundles, PreflightMode::VerifyAfter)
+        prove_bundles(&prepared.artifact_set, bundles)
     });
     let result: ProveResponse =
         result.map_err(|e| napi::Error::new(classify(&e), format!("prove_bundles: {e}")))?;
@@ -932,12 +916,12 @@ pub struct JsVerifyOutput {
 /// Verify a batch of proofs produced by `prove` against the
 /// `PreparedVerifyingKey` registered in `manifestDir`'s
 /// `manifest.json` (`pvk.bin`). The function does no synthesize work;
-/// it parses the Solidity-shaped `proofs[i]` (8 hex field strings,
-/// layout `[ax, ay, bx_c1, bx_c0, by_c1, by_c0, cx, cy]`), recomposes
+/// it parses `proofs[i]` (the 16 on-chain words `prove` returns, rejecting
+/// non-canonical Fp and points off the BLS12-381 subgroup), recomposes
 /// the canonical 8-element public-input vector
 /// `[hanchor, h_a, root, h_sign_user_op, jwt_exp[i], partial_rhs[i],
 ///   lhs, h_aud_list]` from `proofOutput`, and runs
-/// `zkap_service::verify` (which wraps the bundled prepared verifying
+/// `zkap_zkp_core::verify` (which wraps the bundled prepared verifying
 /// key) against every entry, so this crate never borrows `pvk` directly.
 ///
 /// `manifestDir` is the same path used by `prove`. The manifest
@@ -970,7 +954,7 @@ pub fn verify(manifest_dir: String, proof_output: JsProofOutput) -> napi::Result
 
     let mut results = Vec::with_capacity(k);
     for i in 0..k {
-        let proof = parse_proof_strings(&proof_output.proofs[i])
+        let proof = zkap_zkp_prover::proof_from_words(&proof_output.proofs[i])
             .map_err(|e| napi::Error::from_reason(format!("parse proofs[{i}]: {e}")))?;
         let pub_inputs = canonical_public_inputs(
             &proof_output.shared_inputs,
@@ -990,32 +974,21 @@ pub fn verify(manifest_dir: String, proof_output: JsProofOutput) -> napi::Result
     Ok(JsVerifyOutput { results, all_valid })
 }
 
-fn fq_from_hex(s: &str) -> Result<Fq, String> {
-    let stripped = s.strip_prefix("0x").unwrap_or(s);
-    let bytes = hex::decode(stripped).map_err(|e| format!("hex decode {s:?}: {e}"))?;
-    Ok(Fq::from_be_bytes_mod_order(&bytes))
-}
-
+/// One public input from its 0x hex word. Rejects values >= r, as the on-chain
+/// verifier does (`NonCanonicalInstance`), instead of reducing them mod r.
 fn fr_from_hex(s: &str) -> Result<F, String> {
-    let stripped = s.strip_prefix("0x").unwrap_or(s);
-    let bytes = hex::decode(stripped).map_err(|e| format!("hex decode {s:?}: {e}"))?;
-    Ok(F::from_be_bytes_mod_order(&bytes))
-}
-
-fn parse_proof_strings(p: &[String]) -> Result<Proof<BN254>, String> {
-    if p.len() != 8 {
-        return Err(format!("proof must have 8 field elements, got {}", p.len()));
+    let digits = s.strip_prefix("0x").unwrap_or(s);
+    if digits.len() > 64 {
+        return Err(format!("public input {s:?} exceeds 32 bytes"));
     }
-    // Layout (from JsProofOutput build site): [a0, a1, b0, b1, b2, b3, c0, c1]
-    // where b is [b.x.c1, b.x.c0, b.y.c1, b.y.c0] — matches the Solidity
-    // verifier's pairing-friendly ordering. Recompose Fq2's via
-    // `Fq2::new(c0, c1)`.
-    let a = G1Affine::new_unchecked(fq_from_hex(&p[0])?, fq_from_hex(&p[1])?);
-    let bx = Fq2::new(fq_from_hex(&p[3])?, fq_from_hex(&p[2])?);
-    let by = Fq2::new(fq_from_hex(&p[5])?, fq_from_hex(&p[4])?);
-    let b = G2Affine::new_unchecked(bx, by);
-    let c = G1Affine::new_unchecked(fq_from_hex(&p[6])?, fq_from_hex(&p[7])?);
-    Ok(Proof { a, b, c })
+    let mut be = [0u8; 32];
+    hex::decode_to_slice(format!("{digits:0>64}"), &mut be)
+        .map_err(|e| format!("public input {s:?}: {e}"))?;
+    let fr = F::from_be_bytes_mod_order(&be);
+    if fr.into_bigint().to_bytes_be() != be {
+        return Err(format!("public input {s:?} is not a canonical Fr (>= r)"));
+    }
+    Ok(fr)
 }
 
 fn canonical_public_inputs(
@@ -1148,8 +1121,7 @@ fn synthesize_via_wasm(
         .map_err(|e| format!("memory.read(out): {e}"))?;
 
     let deserialize_start = Instant::now();
-    let bundles = Vec::<WitnessBundle>::deserialize_uncompressed(&mut &out[..])
-        .map_err(|e| format!("WitnessBundle CanonicalDeserialize: {e}"))?;
+    let bundles = zkap_zkp_prover::decode_witness_bundles(&out)?;
     let deserialize_ms = elapsed_ms(deserialize_start);
 
     Ok(WasmSynthesizeOutput {
