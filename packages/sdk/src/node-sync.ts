@@ -1,16 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prove as nativeProve } from '@baerae/zkap-zkp-node';
-import {
-  findManifestArtifact,
-  normalizeCircuitConfig,
-  sha256HexUtf8,
-} from './release-shared';
-import { formatMerklePathForCircuit, withFormattedMerklePaths } from './merkle';
+import { parseCircuitConfig } from './circuit-config';
+import { withFormattedMerklePaths } from './merkle';
 import type { CircuitConfig, ProofOutput, ProofRequest } from './types';
-
-export * from './errors';
-export { normalizeCircuitConfig } from './release-shared';
 
 export type {
   AnchorResult,
@@ -81,19 +74,9 @@ export function prove(
   );
 }
 
-export function initZkap(): void {
-  return undefined;
-}
-
 export function loadCircuitConfig(manifestDir: string): CircuitConfig {
-  const manifestJson = readFileSync(join(manifestDir, 'manifest.json'), 'utf8');
-  const configArtifact = findManifestArtifact(manifestJson, 'config.json');
-  const configJson = readFileSync(join(manifestDir, 'config.json'), 'utf8');
-  const configSha = sha256HexUtf8(configJson);
-  if (configSha !== configArtifact.sha256) {
-    throw new Error(
-      `[zkap-zkp] config.json SHA256 mismatch: expected ${configArtifact.sha256}, got ${configSha}`,
-    );
-  }
-  return normalizeCircuitConfig(JSON.parse(configJson));
+  return parseCircuitConfig(
+    readFileSync(join(manifestDir, 'manifest.json'), 'utf8'),
+    readFileSync(join(manifestDir, 'config.json'), 'utf8'),
+  );
 }

@@ -1,10 +1,9 @@
-// Stub for `@baerae/zkap-zkp-node` so the Node facade can be imported in tests
-// without loading the native NAPI binary. download/staging logic does not touch
-// these functions; they only back prove/verify/loadRelease/prepareProver.
+// Stands in for the native `@baerae/zkap-zkp-node` binding, which cannot load in a test process.
 const notUsed = (name: string) => () => {
-  throw new Error(`[test] @baerae/zkap-zkp-node.${name} should not be called by download tests`);
+  throw new Error(`[test] @baerae/zkap-zkp-node.${name} is not stubbed`);
 };
 
+export const deriveSelector = notUsed('deriveSelector');
 export const generateAnchor = notUsed('generateAnchor');
 export const generateAudHash = notUsed('generateAudHash');
 export const generateHash = notUsed('generateHash');

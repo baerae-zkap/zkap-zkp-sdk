@@ -370,29 +370,3 @@ export async function prove(
     withZkapErrorMessage(() => nativeProve(nativeConfig, nativeRequest))
   );
 }
-
-// ──────────────────────────────────────────────────────────────────
-// Unsupported API — explicit error messages
-// ──────────────────────────────────────────────────────────────────
-
-/**
- * NOT supported on React Native.
- * groth16Setup() has been removed from all SDK packages as of v0.1.2.
- */
-export function groth16Setup(): never {
-  throw new Error(
-    '[zkap/sdk-react-native] groth16Setup() is not supported on mobile. ' +
-    'Note: this function has been removed from all SDK packages as of v0.1.2.',
-  );
-}
-
-/**
- * NOT supported on React Native.
- * Verification is currently kept on-chain / server-side for mobile consumers.
- */
-export function verify(): never {
-  throw new Error(
-    '[zkap/sdk-react-native] verify() is not supported on mobile. ' +
-    'Use the on-chain verifier or the Node SDK verify() helper.',
-  );
-}

@@ -15,9 +15,8 @@ await initZkap()
 const hash = generateHash(['0x1', '0x2'])
 ```
 
-This direct runtime package exposes the wasm-pack API. Initialize the WASM
-module once, then call the hash helpers synchronously. Use `@baerae/zkap-zkp`
-with this package when you need the Promise-based compatibility facade.
+This package exposes the wasm-pack API. Initialize the WASM module once, then
+call the hash helpers synchronously.
 
 ## Input/output contract
 
@@ -39,5 +38,4 @@ identical for `@baerae/zkap-zkp-node`.
 | `NO_VALID_SELECTOR` | Selector search exhausted — the presented secret set (identities, quoting, or relative order) does not match the anchor. |
 | `DIMENSION_MISMATCH` | Wrong cardinality: secrets ≠ `k`/`n`, or `anchorEvaluations` ≠ `n − k + 1`. |
 | `INVALID_INPUT` | A field element, claim value, or argument shape failed parsing/length validation. |
-| `UNSUPPORTED_PLATFORM` | The function is not available in this runtime (`prove`/`verify`/`groth16Setup` here). |
 | `GenericFailure` | Unclassified internal failure. |

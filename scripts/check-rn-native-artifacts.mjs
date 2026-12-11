@@ -114,7 +114,6 @@ function collectTrackedSourceFiles() {
       'crates/prover',
       'crates/uniffi-bindings',
       'packages/sdk-react-native/ios/include',
-      'packages/sdk-react-native/ios/uniffi',
     ],
     {
       cwd: rootDir,

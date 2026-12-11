@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- **BREAKING: `@baerae/zkap-zkp` is a Node.js facade only.** The root (`@baerae/zkap-zkp`), `/wasm` and `/react-native` entry points are gone, and with them `downloadRelease`, `downloadWitnessGen`, `getCachedReleaseInfo`, `getCachedWitnessGenInfo`, `normalizeCircuitConfig`, `initZkap`, `UnsupportedPlatformError` and the download, cache and progress types. `/node` and `/node-sync` remain. Browsers import `@baerae/zkap-zkp-wasm` and React Native apps import `@baerae/zkap-zkp-react-native` directly. Fetch and verify release bundles with your own downloader, then stage them with `loadRelease`. The facade now peers only on `@baerae/zkap-zkp-node`, not on the wasm or React Native packages or `expo-file-system`.
+- React Native: the Expo module sources (`ZkapSdkModule` for iOS and Android) and the old UniFFI Swift and Kotlin bindings beside them are deleted. The package never shipped them; it is a TurboModule and does not need `expo-modules-core`, so the docs no longer list it.
+- **BREAKING: the throwing stubs are gone.** `@baerae/zkap-zkp-wasm` no longer exports `groth16Setup`, `prove` or `verify`, and `@baerae/zkap-zkp-react-native` no longer exports `groth16Setup` or `verify`. Each only threw `UNSUPPORTED_PLATFORM`.
+
 ### Fixed
 
 - **BREAKING: `deriveSelector` now throws on an `anchorEvaluations` entry at or above the BLS12-381 scalar modulus `r`** in node, wasm and react-native alike. Node and wasm report it as `INVALID_INPUT`; react-native has no error codes and throws with the message `anchor_evaluations[i]: invalid field-element string: Value is not below the field modulus: <s>`, which all three share. The entry used to be reduced `mod r` and the selector search then ran against a different anchor than the caller sent, returning `NO_VALID_SELECTOR` or, for a crafted entry, a selector for an anchor the caller never had. The reference circuit parses anchor strings with its strict `hex_decimal_to_field`, which rejects `>= r`; the SDK's copy only had the reducing half under that name. `r - 1` is still the largest accepted value. The decimal branch is affected too: ark-ff 0.6's `Fr::from_str` reduces, so it was lax as well, and a decimal that is not digits-only (`-1`, `+1`, `1_0`, ` 1`) is now rejected on both branches instead of being accepted by one of them.

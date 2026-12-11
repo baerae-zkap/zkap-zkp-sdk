@@ -1,6 +1,6 @@
 # `@baerae/zkap-zkp-react-native`
 
-React Native SDK for zkap-zkp with Expo modules integration.
+React Native SDK for zkap-zkp.
 
 Install:
 
@@ -8,11 +8,7 @@ Install:
 npx expo install @baerae/zkap-zkp-react-native
 ```
 
-Requires Expo New Architecture and the following peer dependencies:
-
-- `expo`
-- `expo-modules-core`
-- `react-native`
+Peer dependencies: `react` and `react-native`.
 
 ```ts
 import { generateHash, generateAnchor } from '@baerae/zkap-zkp-react-native'
@@ -23,10 +19,8 @@ const anchor = await generateAnchor(config, secrets)
 
 The npm package bundles the iOS XCFramework and Android `.so` libraries produced by CI.
 
-This direct runtime package exposes the React Native UniFFI API and keeps the
-historical snake_case request/config shape. Use `@baerae/zkap-zkp` with this
-package when you need the camelCase compatibility facade plus helpers such as
-`downloadRelease()` and `loadCircuitConfig()`.
+This package exposes the React Native UniFFI API and keeps the historical
+snake_case request/config shape.
 
 `prove()` expects a downloaded circuit release bundle that includes
 `manifest.json`, `pk.bin`, and `circuit.ar1cs`, plus a `witness_gen.wasm` and

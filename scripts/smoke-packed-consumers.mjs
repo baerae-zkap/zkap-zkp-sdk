@@ -347,38 +347,31 @@ function smokeNodeConsumer(packedPackages) {
 
   writeFileSync(
     join(srcDir, 'index.ts'),
-    `import { generateHash, initZkap, normalizeCircuitConfig, type CircuitConfig } from '@baerae/zkap-zkp'\n` +
-      `import { generateHash as generateNodeHash } from '@baerae/zkap-zkp/node'\n` +
+    `import { generateHash as generateNodeHash, type CircuitConfig } from '@baerae/zkap-zkp/node'\n` +
       `import { generateHash as generateNodeSyncHash } from '@baerae/zkap-zkp/node-sync'\n` +
       `import { generateHash as generatePublicNodeHash } from '@baerae/zkap-zkp-node'\n\n` +
-      `const config: CircuitConfig = normalizeCircuitConfig({\n` +
-      `  max_jwt_b64_len: 1024,\n` +
-      `  max_payload_b64_len: 640,\n` +
-      `  max_aud_len: 155,\n` +
-      `  max_exp_len: 20,\n` +
-      `  max_iss_len: 93,\n` +
-      `  max_nonce_len: 93,\n` +
-      `  max_sub_len: 93,\n` +
+      `const config: CircuitConfig = {\n` +
+      `  maxJwtB64Len: 1024,\n` +
+      `  maxPayloadB64Len: 640,\n` +
+      `  maxAudLen: 155,\n` +
+      `  maxExpLen: 20,\n` +
+      `  maxIssLen: 93,\n` +
+      `  maxNonceLen: 93,\n` +
+      `  maxSubLen: 93,\n` +
       `  n: 6,\n` +
       `  k: 3,\n` +
-      `  tree_height: 4,\n` +
-      `  num_audience_limit: 5,\n` +
+      `  treeHeight: 4,\n` +
+      `  numAudienceLimit: 5,\n` +
       `  claims: ['aud', 'exp', 'iss', 'nonce', 'sub'],\n` +
-      `  forbidden_string: 'forbidden',\n` +
-      `})\n\n` +
-      `const rootHash: Promise<string> = generateHash(['1'])\n` +
+      `  forbiddenString: 'forbidden',\n` +
+      `}\n\n` +
       `const nodeHash: Promise<string> = generateNodeHash(['1'])\n` +
       `const nodeSyncHash: string = generateNodeSyncHash(['1'])\n` +
       `const publicNodeHash: string = generatePublicNodeHash(['1'])\n\n` +
-      `async function smoke(): Promise<void> {\n` +
-      `  await initZkap()\n` +
-      `}\n\n` +
       `void config\n` +
-      `void rootHash\n` +
       `void nodeHash\n` +
       `void nodeSyncHash\n` +
-      `void publicNodeHash\n` +
-      `void smoke\n`,
+      `void publicNodeHash\n`,
   )
 
   const tscBin = resolve(rootDir, 'node_modules/typescript/bin/tsc')
@@ -389,7 +382,7 @@ function smokeNodeConsumer(packedPackages) {
 
   writeFileSync(
     join(consumerDir, 'cjs-smoke.cjs'),
-    `const { generateHash } = require('@baerae/zkap-zkp')\n` +
+    `const { generateHash } = require('@baerae/zkap-zkp/node')\n` +
       `const { generateHash: generateHashSync } = require('@baerae/zkap-zkp/node-sync')\n` +
       `const { generateHash: generatePublicHash } = require('@baerae/zkap-zkp-node')\n\n` +
       `function assertHash(label, value) {\n` +
@@ -398,7 +391,7 @@ function smokeNodeConsumer(packedPackages) {
       `  }\n` +
       `}\n\n` +
       `(async () => {\n` +
-      `  assertHash('root CJS', await generateHash(['1']))\n` +
+      `  assertHash('node CJS', await generateHash(['1']))\n` +
       `  assertHash('node-sync CJS', generateHashSync(['1']))\n` +
       `  assertHash('public node CJS', await generatePublicHash(['1']))\n` +
       `  console.log('Node CJS smoke OK')\n` +
@@ -411,16 +404,13 @@ function smokeNodeConsumer(packedPackages) {
 
   writeFileSync(
     join(consumerDir, 'esm-smoke.mjs'),
-    `import { generateHash, initZkap } from '@baerae/zkap-zkp'\n` +
-      `import { generateHash as generateNodeHash } from '@baerae/zkap-zkp/node'\n` +
+    `import { generateHash as generateNodeHash } from '@baerae/zkap-zkp/node'\n` +
       `import { generateHash as generatePublicHash } from '@baerae/zkap-zkp-node'\n\n` +
       `function assertHash(label, value) {\n` +
       `  if (!/^0x[0-9a-f]{64}$/i.test(value)) {\n` +
       `    throw new Error(label + ' returned unexpected hash output: ' + value)\n` +
       `  }\n` +
       `}\n\n` +
-      `await initZkap()\n` +
-      `assertHash('root ESM', await generateHash(['1']))\n` +
       `assertHash('node ESM', await generateNodeHash(['1']))\n` +
       `assertHash('public node ESM', await generatePublicHash(['1']))\n` +
       `console.log('Node ESM smoke OK')\n`,
@@ -433,10 +423,7 @@ function smokeBrowserConsumer(packedPackages) {
   const consumerDir = join(tmpRoot, 'browser-consumer')
   const srcDir = join(consumerDir, 'src')
   mkdirSync(srcDir, { recursive: true })
-  const browserPackageNames = [
-    '@baerae/zkap-zkp',
-    '@baerae/zkap-zkp-wasm',
-  ]
+  const browserPackageNames = ['@baerae/zkap-zkp-wasm']
 
   writeJson(join(consumerDir, 'package.json'), {
     name: 'zkap-zkp-packed-browser-consumer',
@@ -465,21 +452,15 @@ function smokeBrowserConsumer(packedPackages) {
   )
   writeFileSync(
     join(srcDir, 'main.js'),
-    `import { generateHash, initZkap } from '@baerae/zkap-zkp/wasm'\n` +
-      `import initRawWasm, { generateHash as generateRawWasmHash } from '@baerae/zkap-zkp-wasm'\n\n` +
+    `import initRawWasm, { generateHash as generateRawWasmHash } from '@baerae/zkap-zkp-wasm'\n\n` +
       `async function main() {\n` +
       `  const hashPattern = /^0x[0-9a-f]{64}$/i\n` +
-      `  await initZkap()\n` +
-      `  const facadeHash = await generateHash(['1'])\n` +
       `  await initRawWasm()\n` +
       `  const directHash = generateRawWasmHash(['1'])\n\n` +
-      `  if (!hashPattern.test(facadeHash)) {\n` +
-      `    throw new Error('unexpected facade hash output: ' + facadeHash)\n` +
-      `  }\n` +
       `  if (!hashPattern.test(directHash)) {\n` +
       `    throw new Error('unexpected direct wasm hash output: ' + directHash)\n` +
       `  }\n\n` +
-      `  document.getElementById('app').textContent = facadeHash + ' ' + directHash\n` +
+      `  document.getElementById('app').textContent = directHash\n` +
       `}\n\n` +
       `main().catch((error) => {\n` +
       `  document.getElementById('app').textContent = String(error?.message ?? error)\n` +

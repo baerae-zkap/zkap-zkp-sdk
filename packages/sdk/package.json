@@ -1,26 +1,8 @@
 {
   "name": "@baerae/zkap-zkp",
   "version": "0.1.14",
-  "description": "Compatibility facade for the zkap-zkp runtime SDK packages.",
-  "main": "./dist/node.cjs",
-  "module": "./dist/node.mjs",
-  "types": "./dist/index.d.ts",
-  "browser": "./dist/wasm.mjs",
-  "react-native": "./dist/react-native.js",
+  "description": "Node.js facade over @baerae/zkap-zkp-node: async and sync entry points.",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "react-native": "./dist/react-native.js",
-      "browser": "./dist/wasm.mjs",
-      "node": {
-        "types": "./dist/node.d.ts",
-        "import": "./dist/node.mjs",
-        "require": "./dist/node.cjs"
-      },
-      "import": "./dist/wasm.mjs",
-      "require": "./dist/node.cjs",
-      "default": "./dist/wasm.mjs"
-    },
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.mjs",
@@ -30,15 +12,6 @@
       "types": "./dist/node-sync.d.ts",
       "import": "./dist/node-sync.mjs",
       "require": "./dist/node-sync.cjs"
-    },
-    "./wasm": {
-      "types": "./dist/wasm.d.ts",
-      "import": "./dist/wasm.mjs"
-    },
-    "./react-native": {
-      "types": "./dist/react-native.d.ts",
-      "react-native": "./dist/react-native.js",
-      "default": "./dist/react-native.js"
     },
     "./package.json": {
       "default": "./package.json"
@@ -71,22 +44,10 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@baerae/zkap-zkp-node": "0.1.14",
-    "@baerae/zkap-zkp-react-native": "0.1.14",
-    "@baerae/zkap-zkp-wasm": "0.1.14",
-    "expo-file-system": ">=17"
+    "@baerae/zkap-zkp-node": "0.1.14"
   },
   "peerDependenciesMeta": {
     "@baerae/zkap-zkp-node": {
-      "optional": true
-    },
-    "@baerae/zkap-zkp-react-native": {
-      "optional": true
-    },
-    "@baerae/zkap-zkp-wasm": {
-      "optional": true
-    },
-    "expo-file-system": {
       "optional": true
     }
   },

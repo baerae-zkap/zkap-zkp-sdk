@@ -149,8 +149,6 @@ if (expectedVersion && version !== expectedVersion) {
 
 const sdkPkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp')
 const sdkNodePkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp-node')
-const sdkWasmPkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp-wasm')
-const sdkReactNativePkg = packages.find((pkg) => pkg.name === '@baerae/zkap-zkp-react-native')
 const platformPackages = packages.filter((pkg) => pkg.name.startsWith('@baerae/zkap-zkp-node-'))
 const platformPackageNames = new Set(platformPackages.map((pkg) => pkg.name))
 const platformTargets = new Set([
@@ -162,7 +160,7 @@ const platformTargets = new Set([
   'aarch64-unknown-linux-musl',
 ])
 
-for (const depPkg of [sdkNodePkg, sdkWasmPkg, sdkReactNativePkg]) {
+for (const depPkg of [sdkNodePkg]) {
   const depVersion = sdkPkg.json.peerDependencies?.[depPkg.name]
   if (depVersion !== version) {
     console.error(
