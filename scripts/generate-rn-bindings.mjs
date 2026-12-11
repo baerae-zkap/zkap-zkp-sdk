@@ -25,7 +25,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -88,7 +88,13 @@ function writeXcframeworkFfiHeader() {
     ],
     { cwd: rootDir },
   )
-  copyFileSync(join(swiftDir, `${CRATE}FFI.h`), join(rnDir, `ios/include/${CRATE}FFI.h`))
+  const generated = readFileSync(join(swiftDir, `${CRATE}FFI.h`))
+  const committed = join(rnDir, `ios/include/${CRATE}FFI.h`)
+  // Write only on change: check-rn-native-artifacts compares mtimes, so an
+  // identical rewrite would make the downloaded native artifacts look stale.
+  if (!existsSync(committed) || !readFileSync(committed).equals(generated)) {
+    writeFileSync(committed, generated)
+  }
 }
 
 writeXcframeworkFfiHeader()
