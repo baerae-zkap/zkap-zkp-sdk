@@ -15,8 +15,8 @@ use thiserror::Error;
 ///     sums file, or witness-gen wasm / sidecar) was absent.
 ///   * `MalformedManifest` — `<shape>-manifest.json` (or sums file) could
 ///     not be parsed, or did not have the expected shape.
-///   * `UnknownShape` — caller passed a shape other than `1-of-1` /
-///     `3-of-3`.
+///   * `UnknownShape` — the shape string contained characters outside
+///     `[A-Za-z0-9._-]`.
 ///   * `LockFailure` — `fs2::FileExt::lock_exclusive` on the sibling
 ///     lockfile failed.
 ///   * `IoError` — generic filesystem error (open / read / write /

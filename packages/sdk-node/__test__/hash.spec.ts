@@ -43,7 +43,7 @@ const it = binaryMissing ? test.skip : test
 // Shared fixtures
 // ---------------------------------------------------------------------------
 
-// Values match the integration test fixture in zkap-circuit/tests/groth16_integration.rs.
+// Values match the reference circuit's Groth16 integration-test fixture.
 // Lengths (max_iss_len, max_sub_len, etc.) must be multiples of 31 bytes
 // (BLS12-381 scalar field limb width: (255-1)/8 = 31).
 const DEFAULT_CONFIG = {

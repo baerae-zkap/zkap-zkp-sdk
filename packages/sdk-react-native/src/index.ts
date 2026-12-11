@@ -77,11 +77,11 @@ export interface ProveRequest {
 export interface ProveResult {
   /** Per proof, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words: A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo). */
   proofs: string[][];
-  /** Public inputs shared across all JWTs as decimal strings. */
+  /** Public inputs shared across all JWTs, each as `0x` + 64 hex digits. */
   shared_inputs: string[];
-  /** partial_rhs per JWT as decimal string. */
+  /** partial_rhs per JWT as `0x` + 64 hex digits. */
   partial_rhs_list: string[];
-  /** jwt_exp per JWT as decimal string. */
+  /** jwt_exp per JWT as `0x` + 64 hex digits. */
   jwt_exp_list: string[];
 }
 

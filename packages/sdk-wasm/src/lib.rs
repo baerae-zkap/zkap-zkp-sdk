@@ -25,13 +25,10 @@ fn coded_err(code: &str, message: &str) -> JsValue {
 /// (locked by the shared golden tests in golden/anchor-vectors.json).
 fn error_code(e: &ApplicationError) -> &'static str {
     match e {
-        ApplicationError::AnchorDimensionMismatch { .. } => "DIMENSION_MISMATCH",
-        ApplicationError::InvalidFormat(m) if m.contains("No valid selector") => {
-            "NO_VALID_SELECTOR"
-        }
-        ApplicationError::InvalidFormat(m) if m.starts_with("Dimension mismatch") => {
-            "DIMENSION_MISMATCH"
-        }
+        ApplicationError::NoValidSelector => "NO_VALID_SELECTOR",
+        ApplicationError::AnchorDimensionMismatch { .. }
+        | ApplicationError::SelectorSecretCount { .. }
+        | ApplicationError::AnchorEvaluationCount { .. } => "DIMENSION_MISMATCH",
         ApplicationError::InvalidFormat(_)
         | ApplicationError::InvalidFieldElement { .. }
         | ApplicationError::AudienceLimitExceeded { .. }
@@ -198,21 +195,6 @@ pub fn derive_selector(
     let secrets: Vec<JsSecret> = serde_wasm_bindgen::from_value(secrets).map_err(input_err)?;
 
     let params = to_native_config(config);
-
-    // The rust core reports a wrong-length anchor as an exhausted selector
-    // search ("No valid selector found"), which would mis-classify the error
-    // — reject the dimension violation up front. Keep this message in sync
-    // with packages/sdk-node/src/lib.rs.
-    let expected_evals = (params.n - params.k + 1) as usize;
-    if anchor_evaluations.len() != expected_evals {
-        return Err(coded_err(
-            "DIMENSION_MISMATCH",
-            &format!(
-                "Dimension mismatch: anchor_evaluations length must be n - k + 1 = {expected_evals}, got {}",
-                anchor_evaluations.len()
-            ),
-        ));
-    }
 
     let native_secrets: Vec<AnchorSecret> = secrets
         .into_iter()

@@ -56,9 +56,9 @@ const hash = generateHash(['0x1', '0x2'])
 
 ## Proving bundles
 
-Large CRS/proving artifacts are not bundled in npm. Serve the zkap-circuit flat
-release directory from HTTPS/S3-compatible static hosting and let the SDK create
-the local `manifestDir`:
+Large CRS/proving artifacts are not bundled in npm. Serve the circuit release
+bundle's flat directory from HTTPS/S3-compatible static hosting and let the SDK
+create the local `manifestDir`:
 
 ```ts
 import {
@@ -89,8 +89,8 @@ On React Native, `downloadRelease` verifies the small `manifest.json`/`config.js
 hashes and checks each large artifact's **size** during download; the native
 `prove()` path then re-applies the manifest SHA256 gate, so a corrupted artifact
 fails at `prove()` rather than at download time. Neither path enforces a specific
-zkap-circuit revision — ensure the bundle you serve was built from a circuit
-revision compatible with this SDK.
+circuit revision — ensure the bundle you serve was built from a circuit revision
+compatible with this SDK.
 
 For mobile, `downloadRelease` reports whole-release progress (`percent`) and
 accepts an `AbortSignal` for cancellation, and `getCachedReleaseInfo` checks for a

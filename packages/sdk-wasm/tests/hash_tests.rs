@@ -3,7 +3,7 @@
 /// Run with:
 ///   wasm-pack test --node packages/sdk-wasm
 ///
-/// Fixtures match zkap-circuit/tests/groth16_integration.rs and
+/// Fixtures match the reference circuit's Groth16 integration test and
 /// packages/sdk-node/__test__/hash.spec.ts so all three test suites
 /// produce consistent results from the same inputs.
 use js_sys::{Array, Reflect, JSON};

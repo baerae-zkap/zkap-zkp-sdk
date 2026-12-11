@@ -6,12 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **BREAKING: `deriveSelector` now throws on an `anchorEvaluations` entry at or above the BLS12-381 scalar modulus `r`** in node, wasm and react-native alike. Node and wasm report it as `INVALID_INPUT`; react-native has no error codes and throws with the message `anchor_evaluations[i]: invalid field-element string: Value is not below the field modulus: <s>`, which all three share. The entry used to be reduced `mod r` and the selector search then ran against a different anchor than the caller sent, returning `NO_VALID_SELECTOR` or, for a crafted entry, a selector for an anchor the caller never had. The reference circuit parses anchor strings with its strict `hex_decimal_to_field`, which rejects `>= r`; the SDK's copy only had the reducing half under that name. `r - 1` is still the largest accepted value. The decimal branch is affected too: ark-ff 0.6's `Fr::from_str` reduces, so it was lax as well, and a decimal that is not digits-only (`-1`, `+1`, `1_0`, ` 1`) is now rejected on both branches instead of being accepted by one of them.
+- `generateHash` keeps reducing `mod r`, which is deliberate and matches the circuit's `poseidon_hash`: hosts derive the JWT nonce from the raw 256-bit `userOpHash` that the contract binds as `userOpHash mod r`. Its only behavior change is that a non-digits-only decimal is now an error rather than silently accepted.
+
 ### Changed
 
-- **BREAKING: the SDK is BLS12-381 only.** Host hashing follows the BLS12-381 commit of snp-labs/zkap-circuit (`ce96bb3`): field `F` is BLS12-381 Fr and Poseidon uses the `x5_255_3` constants. Every host hash (`generateHash`, `generateAnchor`, `deriveSelector`, `generateAudHash`, `generateLeafHash`) returns new values, and `prove`/`verify` load only BLS12-381 release bundles. BN254 bundles and BN254 `witness_gen.wasm` no longer load.
+- **BREAKING: the SDK is BLS12-381 only.** Host hashing follows the reference circuit: field `F` is BLS12-381 Fr and Poseidon uses the `x5_255_3` constants. Every host hash (`generateHash`, `generateAnchor`, `deriveSelector`, `generateAudHash`, `generateLeafHash`) returns new values, and `prove`/`verify` load only BLS12-381 release bundles. BN254 bundles and BN254 `witness_gen.wasm` no longer load.
 - **BREAKING: `prove` returns each proof as the on-chain verifier's `uint256[16]`**: A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each 48-byte Fp left-padded to 64 bytes and split into (hi, lo) words, as `0x` + 64-hex strings. `verify` takes the same 16 words and throws on a non-canonical Fp or a point outside the BLS12-381 prime-order subgroup.
 - `witness_gen.wasm` output must start with the `ZKWB` header and the BLS12-381 curve id. node and react-native reject other witness bytes before decoding.
-- The SDK no longer depends on any zkap-circuit crate. Host hashing, the anchor and selector, and the Groth16 prove/verify façade live in the new `crates/core` (`zkap-zkp-core`), copied from zkap-circuit `ce96bb3` with identical outputs. The circuit reaches the SDK only as release files, and every circuit number still comes from the release `config.json`.
+- The SDK no longer depends on any circuit crate. Host hashing, the anchor and selector, and the Groth16 prove/verify façade live in the new `crates/core` (`zkap-zkp-core`), transcribed from the reference circuit with identical outputs and pinned by a known-answer test. The circuit reaches the SDK only as release files, and every circuit number still comes from the release `config.json`.
 
 ## [0.1.14] - 2026-07-23
 

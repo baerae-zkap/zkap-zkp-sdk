@@ -4,7 +4,7 @@ use thiserror::Error;
 /// bindings forward `to_string()` to callers and classify on the variant.
 #[derive(Debug, Error)]
 pub enum ApplicationError {
-    /// Malformed input or exhausted selector search.
+    /// Malformed input.
     #[error("{0}")]
     InvalidFormat(String),
 
@@ -58,6 +58,28 @@ pub enum ApplicationError {
     /// Poseidon or limb packing failed.
     #[error("hash computation failed: {0}")]
     HashFailed(String),
+
+    /// `derive_selector` found no slot combination the secrets fill.
+    #[error("Invalid parameters provided: No valid selector found")]
+    NoValidSelector,
+
+    /// `derive_selector` got a secret count other than `k`.
+    #[error("Dimension mismatch: Number of known secrets must match k")]
+    SelectorSecretCount {
+        /// `CircuitConfig::k`.
+        expected: usize,
+        /// Secrets supplied.
+        got: usize,
+    },
+
+    /// `derive_selector` got an anchor of a length other than `n - k + 1`.
+    #[error("Dimension mismatch: anchor_evaluations length must be n - k + 1 = {expected}, got {got}")]
+    AnchorEvaluationCount {
+        /// `n - k + 1`.
+        expected: usize,
+        /// Evaluations supplied.
+        got: usize,
+    },
 
     /// `generate_anchor` got a secret count other than `n`.
     #[error("anchor dimension mismatch: expected {expected} secrets, got {got}")]

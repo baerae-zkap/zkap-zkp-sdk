@@ -92,7 +92,9 @@ Trusted publishing notes:
 
 - After the first manual/bootstrap publish of each package, connect the package to the GitHub Actions trusted publisher on npm.
 - Once all 8 packages are linked, release publishing runs token-free through OIDC.
-- See the internal release runbook for the first-publish sequence and npm setup checklist.
+- The first publish of a package runs through
+  [`.github/workflows/bootstrap-publish.yml`](./.github/workflows/bootstrap-publish.yml)
+  (and `bootstrap-publish-react-native.yml` for the React Native package).
 
 ## Commit Messages
 

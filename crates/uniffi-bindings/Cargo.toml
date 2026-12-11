@@ -16,10 +16,9 @@ mimalloc = { workspace = true }
 base64 = "0.22"
 sha2 = "0.10"
 
-# Phase 4 — wasm-runtime + circuit-agnostic prove deps.
+# wasm-runtime + circuit-agnostic prove deps.
 #
-# Mobile witness generation uses the release `witness_gen.wasm` artifact
-# loaded from the manifest (see [[zkap-circuit]] crates/witness-gen-wasm).
+# Mobile witness generation runs the release `witness_gen.wasm` artifact.
 # Non-iOS targets use wasmtime's Cranelift-backed runtime for throughput.
 # iOS production witness synthesis is handled by the React Native package's
 # WKWebView runner, then proof generation resumes here through

@@ -1,19 +1,19 @@
 /**
  * NAPI-level tests for the `loadRelease(opts)` surface.
  *
- * `loadRelease` ingests zkap-circuit's flat prefixed release bundle
+ * `loadRelease` ingests the circuit release bundle's flat prefixed layout
  * (e.g. `1-of-1-pk.bin`, `1-of-1-manifest.json`, …) and produces a
  * SHA-verified unprefixed staged directory under `os.tmpdir()` that
  * is compatible with `prove(config, { manifestDir, … })`.
  *
- * AC5 scenarios (a)-(i):
+ * Scenarios (a)-(i):
  *   (a) 1-of-1 success: CRS-only staged set + manifestJson parse + releaseSha shape
  *   (b) 3-of-3 success: same shape assertions
  *   (c) missing releaseDir: throws with `loadRelease:` prefix
  *   (d) missing prefix file: deletes `1-of-1-pk.bin`, expects MissingArtifact
  *   (e) SHA mismatch: mutates one byte, expects IntegrityFailure with expected/got
  *   (f) malformed manifest: writes invalid JSON, expects MalformedManifest|parse
- *   (g) unknown shape: '2-of-2' → UnknownShape
+ *   (g) shape with no bundle in the release dir: '2-of-2' → loadRelease error
  *   (h) idempotent: two sequential calls; warm-cache call < 2000ms
  *   (i) concurrent: 4 parallel calls return same stagedDir; final dir uncorrupted
  *
@@ -55,7 +55,9 @@ const loadRelease = bindings?.loadRelease
 // ---------------------------------------------------------------------------
 // Locate the release directory
 // ---------------------------------------------------------------------------
-const DEFAULT_RELEASE_DIR = '/Users/leejw/01_baerae/zkap-circuit/dist/local-release/release'
+// Point ZKAP_RELEASE_DIR at a flat prefixed release bundle. Without it the
+// placeholder below does not exist and every test in this file is skipped.
+const DEFAULT_RELEASE_DIR = resolve(PACKAGE_ROOT, '../../.release-bundle')
 const RELEASE_DIR = process.env['ZKAP_RELEASE_DIR'] ?? DEFAULT_RELEASE_DIR
 
 const releaseDirMissing =
@@ -358,9 +360,9 @@ itLR('(f2) loadRelease succeeds for a CRS-only manifest (no witness_gen entry)',
 })
 
 // ---------------------------------------------------------------------------
-// (g) unknown shape
+// (g) shape with no bundle in the release dir
 // ---------------------------------------------------------------------------
-itLR('(g) loadRelease throws UnknownShape on invalid shape', (t) => {
+itLR('(g) loadRelease throws when the release dir has no such shape', (t) => {
   const err = t.throws(
     () => loadRelease({ releaseDir: RELEASE_DIR, shape: '2-of-2' }),
     { instanceOf: Error },

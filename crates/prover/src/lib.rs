@@ -2,8 +2,8 @@
 //!
 //! Native proof generation runs through `zkap-zkp-core`: the bindings load
 //! `zkap_zkp_core::ArtifactSet` and call `zkap_zkp_core::prove_bundles` /
-//! `zkap_zkp_core::verify`. This crate only stages flat zkap-circuit release
-//! bundles into manifest-compatible directories, and holds the wire formats
+//! `zkap_zkp_core::verify`. This crate only stages the circuit release bundle's
+//! flat layout into manifest-compatible directories, and holds the wire formats
 //! the node and mobile bindings share.
 
 #![deny(unsafe_code)]

@@ -6,7 +6,7 @@ use ark_ff::PrimeField;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 
-use crate::codec::{field_to_hex, hex_decimal_to_field, str_to_limbs};
+use crate::codec::{field_to_hex, hex_decimal_to_field_mod_order, str_to_limbs};
 use crate::poseidon::{params, PoseidonHash};
 use crate::{
     ApplicationError, AudienceHashRequest, AudienceHashResponse, CircuitConfig, HashRequest,
@@ -17,13 +17,17 @@ use crate::{
 const RSA_2048_BYTES: usize = 256;
 
 /// Poseidon over field elements given as hex or decimal strings.
+///
+/// Inputs are reduced `mod r`, as the circuit's `poseidon_hash` does: hosts
+/// derive the JWT nonce as `poseidon_hash([userOpHash, random])` with the raw
+/// 256-bit `userOpHash`, which must match the reduced `h_sign_user_op`.
 pub fn generate_poseidon_hash(request: HashRequest) -> Result<HashResponse, ApplicationError> {
     let fields: Vec<F> = request
         .field_elements
         .iter()
         .enumerate()
         .map(|(index, s)| {
-            hex_decimal_to_field(s)
+            hex_decimal_to_field_mod_order(s)
                 .map_err(|message| ApplicationError::InvalidFieldElement { index, message })
         })
         .collect::<Result<_, _>>()?;

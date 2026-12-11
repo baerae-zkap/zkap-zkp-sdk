@@ -8,8 +8,8 @@
  * .gitignore): they are regenerated from the Rust crate here, at `prepack` time
  * for every publish, so they can never drift from the native interface.
  *
- * They drifted once while committed: the Rust `prove` interface changed (P2
- * zkap-service façade) but the committed bindings were never regenerated, so the
+ * They drifted once while committed: the Rust `prove` interface changed but the
+ * committed bindings were never regenerated, so the
  * published 0.1.6 TS expected checksum 35511 while the shipped xcframework
  * returned 59563 — breaking every on-device `prove()` with an "incompatible
  * Uniffi versions" error.

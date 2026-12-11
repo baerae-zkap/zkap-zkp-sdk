@@ -124,11 +124,11 @@ export interface JsProofOutput {
    * A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
    */
   proofs: Array<Array<string>>
-  /** Public inputs shared across all JWTs (indices 0,1,2,3,6,7) as decimal strings */
+  /** Public inputs shared across all JWTs (indices 0,1,2,3,6,7), each as `0x` + 64 hex digits */
   sharedInputs: Array<string>
-  /** partial_rhs per JWT (index 5) as decimal string */
+  /** partial_rhs per JWT (index 5) as `0x` + 64 hex digits */
   partialRhsList: Array<string>
-  /** jwt_exp per JWT (index 4) as decimal string */
+  /** jwt_exp per JWT (index 4) as `0x` + 64 hex digits */
   jwtExpList: Array<string>
   /**
    * Phase timing for benchmarking. Wall-clock, nanosecond-source via
@@ -256,18 +256,23 @@ export declare function prove(config: JsCircuitConfig, request: JsProofRequest):
 /** Inputs for `loadRelease`. */
 export interface JsLoadReleaseOpts {
   /**
-   * Absolute path to the directory containing zkap-circuit's flat
-   * prefixed release bundle (e.g. `1-of-1-pk.bin`, `1-of-1-manifest.json`,
-   * `1-of-1-SHA256SUMS`, `witness_gen.wasm`, …).
+   * Absolute path to the directory containing the circuit release
+   * bundle's flat prefixed layout (e.g. `1-of-1-pk.bin`,
+   * `1-of-1-manifest.json`, `1-of-1-SHA256SUMS`, …). The witness
+   * generator is not part of it.
    */
   releaseDir: string
-  /** Shape of the release to stage. Must be `"1-of-1"` or `"3-of-3"`. */
+  /**
+   * Shape of the release to stage, e.g. `"1-of-1"` or `"3-of-3"`. Any
+   * `[A-Za-z0-9._-]` name is accepted; it selects the `<shape>-`
+   * prefixed artifacts in `releaseDir`.
+   */
   shape: string
 }
 /**
  * Result of `loadRelease`.
  *
- * The richer return shape lets `node-harness` learn `circuit_id`,
+ * The richer return shape lets callers read `circuit_id`,
  * `public_input_names`, and `setup_provenance` directly from
  * `manifestJson` without re-opening the on-disk manifest.
  */
@@ -282,7 +287,7 @@ export interface JsLoadReleaseResult {
    * loader). Parse with `JSON.parse` on the JS side.
    */
   manifestJson: string
-  /** Echoed shape post-validation (`"1-of-1"` / `"3-of-3"`). */
+  /** Echoed shape post-validation (e.g. `"1-of-1"` / `"3-of-3"`). */
   shape: string
   /**
    * First 16 hex of SHA256 of the per-shape `<shape>-SHA256SUMS`
@@ -291,7 +296,7 @@ export interface JsLoadReleaseResult {
   releaseSha: string
 }
 /**
- * Convert zkap-circuit's flat prefixed release bundle into a
+ * Convert the circuit release bundle's flat prefixed layout into a
  * SHA-verified unprefixed staged directory under `os.tmpdir()`.
  *
  * Idempotent: a second call with the same `{ releaseDir, shape }`

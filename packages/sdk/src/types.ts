@@ -213,7 +213,7 @@ export interface DownloadReleaseProgress {
 }
 
 export interface DownloadReleaseOpts {
-  /** Base URL of a flat zkap-circuit release bundle. */
+  /** Base URL of the circuit release bundle in its flat prefixed layout. */
   baseUrl: string;
   /** Release shape to download, for example `"1-of-1"` or `"3-of-3"`. */
   shape: ReleaseShape;

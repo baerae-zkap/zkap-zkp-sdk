@@ -151,7 +151,7 @@ be served separately (for example from S3 or a CDN), then converted to the
 `manifestDir` layout consumed by `prove()`.
 
 Use `downloadRelease({ baseUrl, shape })` when the remote directory uses the
-zkap-circuit flat release layout:
+circuit release bundle's flat prefixed layout:
 
 ```text
 <baseUrl>/
@@ -163,8 +163,11 @@ zkap-circuit flat release layout:
   3-of-3-Groth16Verifier.sol
   3-of-3-config.json
   3-of-3-SHA256SUMS
-  witness_gen.wasm
 ```
+
+The witness generator (`witness_gen.wasm` + its `witness_gen.json` sidecar) is
+distributed in its own channel, not from the CRS release; fetch it with
+`downloadWitnessGen({ baseUrl })` or pass explicit local paths to `prove()`.
 
 `downloadRelease()` returns `{ stagedDir, manifestJson, shape, releaseSha }`.
 Pass `stagedDir` as `manifestDir`. In production, pin `expectedReleaseSha` to

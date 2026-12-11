@@ -52,11 +52,10 @@ impl AsRef<str> for ZkpErrorCode {
 fn classify(e: &ApplicationError) -> ZkpErrorCode {
     use ApplicationError as E;
     match e {
-        E::AnchorDimensionMismatch { .. } => ZkpErrorCode::DimensionMismatch,
-        E::InvalidFormat(m) if m.contains("No valid selector") => ZkpErrorCode::NoValidSelector,
-        E::InvalidFormat(m) if m.starts_with("Dimension mismatch") => {
-            ZkpErrorCode::DimensionMismatch
-        }
+        E::NoValidSelector => ZkpErrorCode::NoValidSelector,
+        E::AnchorDimensionMismatch { .. }
+        | E::SelectorSecretCount { .. }
+        | E::AnchorEvaluationCount { .. } => ZkpErrorCode::DimensionMismatch,
         E::InvalidFormat(_)
         | E::InvalidFieldElement { .. }
         | E::AudienceLimitExceeded { .. }
@@ -485,21 +484,6 @@ pub fn derive_selector(
 ) -> napi::Result<Vec<u32>, ZkpErrorCode> {
     let params = js_config_to_native(config);
 
-    // The rust core reports a wrong-length anchor as an exhausted selector
-    // search ("No valid selector found"), which would mis-classify the error
-    // — reject the dimension violation up front. Keep this message in sync
-    // with packages/sdk-wasm/src/lib.rs.
-    let expected_evals = (params.n - params.k + 1) as usize;
-    if anchor_evaluations.len() != expected_evals {
-        return Err(napi::Error::new(
-            ZkpErrorCode::DimensionMismatch,
-            format!(
-                "Dimension mismatch: anchor_evaluations length must be n - k + 1 = {expected_evals}, got {}",
-                anchor_evaluations.len()
-            ),
-        ));
-    }
-
     let secrets: Vec<AnchorSecret> = secrets
         .into_iter()
         .map(|s| AnchorSecret {
@@ -626,11 +610,11 @@ pub struct JsProofOutput {
     /// Per proof, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words:
     /// A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo).
     pub proofs: Vec<Vec<String>>,
-    /// Public inputs shared across all JWTs (indices 0,1,2,3,6,7) as decimal strings
+    /// Public inputs shared across all JWTs (indices 0,1,2,3,6,7), each as `0x` + 64 hex digits
     pub shared_inputs: Vec<String>,
-    /// partial_rhs per JWT (index 5) as decimal string
+    /// partial_rhs per JWT (index 5) as `0x` + 64 hex digits
     pub partial_rhs_list: Vec<String>,
-    /// jwt_exp per JWT (index 4) as decimal string
+    /// jwt_exp per JWT (index 4) as `0x` + 64 hex digits
     pub jwt_exp_list: Vec<String>,
     /// Phase timing for benchmarking. Wall-clock, nanosecond-source via
     /// `std::time::Instant`.
@@ -850,17 +834,20 @@ pub fn prove(
 /// Inputs for `loadRelease`.
 #[napi(object)]
 pub struct JsLoadReleaseOpts {
-    /// Absolute path to the directory containing zkap-circuit's flat
-    /// prefixed release bundle (e.g. `1-of-1-pk.bin`, `1-of-1-manifest.json`,
-    /// `1-of-1-SHA256SUMS`, `witness_gen.wasm`, …).
+    /// Absolute path to the directory containing the circuit release
+    /// bundle's flat prefixed layout (e.g. `1-of-1-pk.bin`,
+    /// `1-of-1-manifest.json`, `1-of-1-SHA256SUMS`, …). The witness
+    /// generator is not part of it.
     pub release_dir: String,
-    /// Shape of the release to stage. Must be `"1-of-1"` or `"3-of-3"`.
+    /// Shape of the release to stage, e.g. `"1-of-1"` or `"3-of-3"`. Any
+    /// `[A-Za-z0-9._-]` name is accepted; it selects the `<shape>-`
+    /// prefixed artifacts in `releaseDir`.
     pub shape: String,
 }
 
 /// Result of `loadRelease`.
 ///
-/// The richer return shape lets `node-harness` learn `circuit_id`,
+/// The richer return shape lets callers read `circuit_id`,
 /// `public_input_names`, and `setup_provenance` directly from
 /// `manifestJson` without re-opening the on-disk manifest.
 #[napi(object)]
@@ -871,14 +858,14 @@ pub struct JsLoadReleaseResult {
     /// Raw per-shape manifest.json text (already SHA-verified by the
     /// loader). Parse with `JSON.parse` on the JS side.
     pub manifest_json: String,
-    /// Echoed shape post-validation (`"1-of-1"` / `"3-of-3"`).
+    /// Echoed shape post-validation (e.g. `"1-of-1"` / `"3-of-3"`).
     pub shape: String,
     /// First 16 hex of SHA256 of the per-shape `<shape>-SHA256SUMS`
     /// (cache key). Stable across re-bakes of the same release.
     pub release_sha: String,
 }
 
-/// Convert zkap-circuit's flat prefixed release bundle into a
+/// Convert the circuit release bundle's flat prefixed layout into a
 /// SHA-verified unprefixed staged directory under `os.tmpdir()`.
 ///
 /// Idempotent: a second call with the same `{ releaseDir, shape }`
@@ -974,10 +961,14 @@ pub fn verify(manifest_dir: String, proof_output: JsProofOutput) -> napi::Result
     Ok(JsVerifyOutput { results, all_valid })
 }
 
-/// One public input from its 0x hex word. Rejects values >= r, as the on-chain
+/// One public input from its 0x hex word, as `prove` emits it. A string
+/// without the prefix is rejected rather than read as hex, so a decimal input
+/// cannot pass as a different value. Rejects values >= r, as the on-chain
 /// verifier does (`NonCanonicalInstance`), instead of reducing them mod r.
 fn fr_from_hex(s: &str) -> Result<F, String> {
-    let digits = s.strip_prefix("0x").unwrap_or(s);
+    let digits = s
+        .strip_prefix("0x")
+        .ok_or_else(|| format!("public input {s:?} is not a 0x hex word"))?;
     if digits.len() > 64 {
         return Err(format!("public input {s:?} exceeds 32 bytes"));
     }

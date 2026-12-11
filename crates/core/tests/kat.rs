@@ -1,7 +1,7 @@
 //! Known-answer test against values that passed a real Groth16 prove + verify
-//! on the audited circuit. Each fixture is the e2e dump of that circuit's
-//! commit 9da4c74: claim secrets, issuer key, audiences, the prove request the
-//! adapter built (anchor in decimal), and the proofs' public inputs.
+//! on the reference circuit. Each fixture is an e2e dump of that run: claim
+//! secrets, issuer key, audiences, the prove request the adapter built (anchor
+//! in decimal), and the proofs' public inputs.
 
 use std::str::FromStr;
 
@@ -96,7 +96,57 @@ fn check_shape(dump: &str) {
 }
 
 #[test]
-fn host_rules_match_audited_circuit() {
+fn host_rules_match_reference_circuit() {
     check_shape(include_str!("fixtures/1-of-1.json"));
     check_shape(include_str!("fixtures/3-of-6.json"));
+}
+
+/// The reference circuit parses anchor evaluations with the strict parser, so an
+/// evaluation at or above the modulus is an error here too, not a silent `mod
+/// r` that would search the wrong anchor.
+#[test]
+fn derive_selector_rejects_an_anchor_evaluation_not_below_the_modulus() {
+    let d: Value = serde_json::from_str(include_str!("fixtures/3-of-6.json")).unwrap();
+    let cfg: CircuitConfig = serde_json::from_value(d["config"].clone()).unwrap();
+    let secrets: Vec<AnchorSecret> = d["secrets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| AnchorSecret {
+            subject: s["sub"].as_str().unwrap().into(),
+            issuer: s["iss"].as_str().unwrap().into(),
+            audience: s["aud"].as_str().unwrap().into(),
+        })
+        .collect();
+
+    let mut anchor = strings(&d["request"]["anchor"]);
+    anchor[0] = F::MODULUS.to_string();
+
+    let e = derive_selector(&cfg, &secrets[..cfg.k as usize], &anchor)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("anchor_evaluations[0]") && e.contains("not below the field modulus"),
+        "{e}"
+    );
+}
+
+/// Claim lengths are packed in whole 31-byte limbs in the circuit. A config
+/// whose padded length is not a whole number of limbs would hash a short last
+/// limb that no circuit builds, so it is an error rather than a wrong hash.
+#[test]
+fn claim_length_that_is_not_whole_limbs_is_rejected() {
+    let d: Value = serde_json::from_str(include_str!("fixtures/1-of-1.json")).unwrap();
+    let mut cfg: CircuitConfig = serde_json::from_value(d["config"].clone()).unwrap();
+    cfg.max_aud_len -= 1;
+
+    let e = generate_audience_hashes(
+        &cfg,
+        AudienceHashRequest {
+            audiences: strings(&d["auds"]),
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("expected multiple of 31"), "{e}");
 }

@@ -1,4 +1,4 @@
-//! Release loader — converts zkap-circuit's flat prefixed release bundle
+//! Release loader — converts the circuit release bundle's flat prefixed layout
 //! (`<shape>-pk.bin`, `<shape>-manifest.json`, …) into a SHA-verified
 //! unprefixed staged directory under `std::env::temp_dir()` that
 //! `ArtifactSet::load_unsigned` can consume directly via `manifest_dir`.
@@ -9,7 +9,7 @@
 //!
 //! ## Layout
 //!
-//! Source (per `release_dir`, written by zkap-circuit):
+//! Source (per `release_dir`, as the circuit release publishes it):
 //!
 //! ```text
 //! <release_dir>/
@@ -102,8 +102,8 @@ const PER_SHAPE_ARTIFACTS: &[&str] = &[
     "config.json",
 ];
 
-/// Load a zkap-circuit release bundle into a SHA-verified unprefixed
-/// staged directory.
+/// Load a circuit release bundle into a SHA-verified unprefixed staged
+/// directory.
 ///
 /// See the [module-level docs](self) for layout, cache-key, and
 /// concurrency semantics.

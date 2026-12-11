@@ -68,7 +68,7 @@ shape.
 
 All other field names (`n`, `k`, `claims`) are identical across platforms.
 
-The release bundle's `config.json` is produced by zkap-circuit with snake_case
+The `config.json` that ships in the circuit release bundle uses snake_case
 fields. Use `loadCircuitConfig(manifestDir)` after `downloadRelease()` or
 `loadRelease()` instead of duplicating config constants in application code.
 
@@ -316,10 +316,10 @@ const anchor = await generateAnchor(config, secrets);
 
 ## downloadRelease
 
-Download a zkap-circuit flat release bundle and stage it as a local
-manifest-backed directory. Available in Node.js and React Native. Not available
-in browser/WASM because browsers cannot expose a native filesystem path to
-`prove()`.
+Download the circuit release bundle in its flat prefixed layout and stage it as
+a local manifest-backed directory. Available in Node.js and React Native. Not
+available in browser/WASM because browsers cannot expose a native filesystem
+path to `prove()`.
 
 ### Remote Layout
 
@@ -333,8 +333,12 @@ in browser/WASM because browsers cannot expose a native filesystem path to
   3-of-3-Groth16Verifier.sol
   3-of-3-config.json
   3-of-3-SHA256SUMS
-  witness_gen.wasm
 ```
+
+These seven artifacts are the whole CRS release. The witness generator
+(`witness_gen.wasm` + its `witness_gen.json` sidecar) lives in a separate
+channel; fetch it with `downloadWitnessGen({ baseUrl })` or pass explicit local
+paths to `prove()`.
 
 ### Input
 
@@ -547,15 +551,17 @@ Requires a manifest-backed CRS/proving bundle on disk.
 | `anchor` | `string[]` | Anchor polynomial evaluations (from `generateAnchor`) |
 | `hSignUserOp` | `string` | Signed UserOperation hash |
 | `random` | `string` | Random blinding value |
+| `witnessGenPath` | `string?` | Path to `witness_gen.wasm`. Omit to use `<manifestDir>/witness_gen.wasm` |
+| `witnessGenSidecarPath` | `string?` | Path to the `witness_gen.json` sidecar. Omit to use `<manifestDir>/witness_gen.json`. Must be given together with `witnessGenPath` |
 
 ### ProveResult / JsProofOutput
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `proofs` | `string[][]` | Per JWT, the on-chain verifier's `uint256[16]` as `0x` + 64-hex words: A.x, A.y, B.x.c0, B.x.c1, B.y.c0, B.y.c1, C.x, C.y, each Fp as (hi, lo) |
-| `sharedInputs` | `string[]` | Public inputs shared across all JWTs (decimal strings) |
-| `partialRhsList` | `string[]` | `partial_rhs` per JWT (decimal string) |
-| `jwtExpList` | `string[]` | `jwt_exp` per JWT (decimal string) |
+| `sharedInputs` | `string[]` | Public inputs shared across all JWTs, each `0x` + 64 hex digits |
+| `partialRhsList` | `string[]` | `partial_rhs` per JWT, `0x` + 64 hex digits |
+| `jwtExpList` | `string[]` | `jwt_exp` per JWT, `0x` + 64 hex digits |
 
 ### Node.js
 

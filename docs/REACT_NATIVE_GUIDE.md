@@ -141,7 +141,7 @@ Proving requires a manifest-backed CRS/proving bundle on disk. The bundle is
 not bundled in the npm package. With the direct React Native package, your app
 is responsible for placing a validated bundle in app-accessible storage:
 
-1. Serve or bundle a complete zkap-circuit release from a trusted source.
+1. Serve or bundle a complete circuit release from a trusted source.
 2. Copy/stage the unprefixed manifest directory into app-accessible storage.
 3. Pass that directory as `manifest_dir` to `prove()`.
 
@@ -246,10 +246,12 @@ try {
 > the [API Reference](API_REFERENCE.md#integrity).
 
 For local device smoke tests without hosted release artifacts, copy a complete
-flat zkap-circuit release directory into app-accessible storage and pass that
-directory as `manifest_dir`. The staged directory must contain
-`manifest.json`, `circuit.ar1cs`, `pk.bin`, `vk.bin`, `pvk.bin`, `config.json`,
-`Groth16Verifier.sol`, and `witness_gen.wasm` from the same release.
+staged release directory into app-accessible storage and pass that directory as
+`manifest_dir`. It must contain the seven CRS artifacts of one release
+(`manifest.json`, `circuit.ar1cs`, `pk.bin`, `vk.bin`, `pvk.bin`, `config.json`,
+`Groth16Verifier.sol`), plus `witness_gen.wasm` and its `witness_gen.json`
+sidecar, which ship in their own channel and must be compatible with that
+release's `ar1cs_blake3`.
 
 ```typescript
 import { prove } from '@baerae/zkap-zkp-react-native';

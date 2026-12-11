@@ -101,7 +101,7 @@ function checkLocalCargoPatches() {
       head: gitHeadForPath(match[2]),
       releaseRev: extractOptional(
         new RegExp(`${escapeRegExp(match[1])}\\s*=\\s*\\{[^}]*\\brev\\s*=\\s*"([0-9a-f]{40})"`),
-        'Cargo.toml',
+        'crates/core/Cargo.toml',
       ),
     }))
     .filter((patch) => patch.name === 'ark-ar1cs')

@@ -292,20 +292,6 @@ pub fn derive_selector(
 ) -> Result<Vec<u32>, ZkapError> {
     let params = CircuitConfig::from(config);
 
-    // The rust core reports a wrong-length anchor as an exhausted selector
-    // search ("No valid selector found"), which would mis-classify the error
-    // — reject the dimension violation up front. Keep this message in sync
-    // with packages/sdk-node/src/lib.rs and packages/sdk-wasm/src/lib.rs.
-    let expected_evals = (params.n - params.k + 1) as usize;
-    if anchor_evaluations.len() != expected_evals {
-        return Err(ZkapError::ApplicationError {
-            message: format!(
-                "Dimension mismatch: anchor_evaluations length must be n - k + 1 = {expected_evals}, got {}",
-                anchor_evaluations.len()
-            ),
-        });
-    }
-
     let selector =
         zkap_zkp_core::derive_selector(&params, &to_anchor_secrets(secrets), &anchor_evaluations)
             .map_err(ZkapError::from)?;

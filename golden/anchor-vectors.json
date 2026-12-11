@@ -499,6 +499,99 @@
         "errorCode": "DIMENSION_MISMATCH",
         "messageIncludes": "Dimension mismatch"
       }
+    },
+    {
+      "name": "anchor evaluation e + r in hex",
+      "anchor": "three-account",
+      "anchorEvaluations": [
+        "0x2620d2284dce17e9f3412ee0c18b669907736ff5b73884f0fab098526f9d99d8",
+        "0x50a0a67e8297110c57142563bf5b3a006cbfc066c84116ed49d8452a5ec137bb",
+        "0xa875706e1340e7d9a912015d08bae9468545cf6da4b1390b91a33f480ded784b",
+        "0x64c51f52531e675a1020ab9d32215d39d969a17bea3bef77f98ea5afd57c34f6"
+      ],
+      "secrets": [
+        {
+          "sub": "110169484474386276334",
+          "iss": "https://accounts.google.com",
+          "aud": "407408718192.apps.googleusercontent.com"
+        },
+        {
+          "sub": "3405691582",
+          "iss": "https://kauth.kakao.com",
+          "aud": "kakao-client-example"
+        },
+        {
+          "sub": "001234.abcdef1234567890abcdef1234567890.1234",
+          "iss": "https://appleid.apple.com",
+          "aud": "app.zkap.web3.service"
+        }
+      ],
+      "expect": {
+        "errorCode": "INVALID_INPUT",
+        "messageIncludes": "Value is not below the field modulus"
+      }
+    },
+    {
+      "name": "anchor evaluation e + r in decimal",
+      "anchor": "three-account",
+      "anchorEvaluations": [
+        "0x2620d2284dce17e9f3412ee0c18b669907736ff5b73884f0fab098526f9d99d8",
+        "0x50a0a67e8297110c57142563bf5b3a006cbfc066c84116ed49d8452a5ec137bb",
+        "76196055631780432326578893585263642784975380094490961465082238686288222713931",
+        "0x64c51f52531e675a1020ab9d32215d39d969a17bea3bef77f98ea5afd57c34f6"
+      ],
+      "secrets": [
+        {
+          "sub": "110169484474386276334",
+          "iss": "https://accounts.google.com",
+          "aud": "407408718192.apps.googleusercontent.com"
+        },
+        {
+          "sub": "3405691582",
+          "iss": "https://kauth.kakao.com",
+          "aud": "kakao-client-example"
+        },
+        {
+          "sub": "001234.abcdef1234567890abcdef1234567890.1234",
+          "iss": "https://appleid.apple.com",
+          "aud": "app.zkap.web3.service"
+        }
+      ],
+      "expect": {
+        "errorCode": "INVALID_INPUT",
+        "messageIncludes": "Value is not below the field modulus"
+      }
+    },
+    {
+      "name": "anchor evaluation that reads like an error message",
+      "anchor": "three-account",
+      "anchorEvaluations": [
+        "No valid selector found",
+        "0x50a0a67e8297110c57142563bf5b3a006cbfc066c84116ed49d8452a5ec137bb",
+        "0x3487c91ae9a36a9175d82954ff19114131882b6aa4b2dd0c91a33f490ded784a",
+        "0x64c51f52531e675a1020ab9d32215d39d969a17bea3bef77f98ea5afd57c34f6"
+      ],
+      "secrets": [
+        {
+          "sub": "110169484474386276334",
+          "iss": "https://accounts.google.com",
+          "aud": "407408718192.apps.googleusercontent.com"
+        },
+        {
+          "sub": "3405691582",
+          "iss": "https://kauth.kakao.com",
+          "aud": "kakao-client-example"
+        },
+        {
+          "sub": "001234.abcdef1234567890abcdef1234567890.1234",
+          "iss": "https://appleid.apple.com",
+          "aud": "app.zkap.web3.service"
+        }
+      ],
+      "expect": {
+        "errorCode": "INVALID_INPUT",
+        "messageIncludes": "invalid field-element string"
+      }
     }
   ],
   "audHashCases": [

@@ -9,8 +9,7 @@
  *
  * Categories:
  *   1. Wiring smoke         — load a real CRS bundle from
- *                             `ZKAP_PROOF_MANIFEST_DIR` (default:
- *                             `<repo>/../zkap-circuit/dist/1-of-1`) and
+ *                             `ZKAP_PROOF_MANIFEST_DIR` and
  *                             call `prove()` with a placeholder request
  *                             that satisfies shape gates. The witness
  *                             layer rejects garbage, so the call must
@@ -67,9 +66,9 @@ const it = binaryMissing ? test.skip : test
 // ---------------------------------------------------------------------------
 // Locate the smoke-test manifest dir
 // ---------------------------------------------------------------------------
-// Default: sibling zkap-circuit checkout's `dist/1-of-1` bundle.
-// Override with ZKAP_PROOF_MANIFEST_DIR if you have a different CRS to point at.
-const DEFAULT_MANIFEST_DIR = resolve(PACKAGE_ROOT, '../../../zkap-circuit/dist/1-of-1')
+// Point ZKAP_PROOF_MANIFEST_DIR at a staged CRS bundle. Without it the
+// placeholder below does not exist and the CRS-backed tests are skipped.
+const DEFAULT_MANIFEST_DIR = resolve(PACKAGE_ROOT, '../../.release-bundle/1-of-1')
 const MANIFEST_DIR = process.env['ZKAP_PROOF_MANIFEST_DIR'] ?? DEFAULT_MANIFEST_DIR
 
 const manifestDirMissing =
@@ -448,6 +447,22 @@ itTamper('verify: rejects a public input encoded as x + r', (t) => {
   const plusR = '0x' + (BigInt(out.sharedInputs[0]) + R).toString(16).padStart(64, '0')
   t.throws(() => verify(fixture.manifestDir, { ...out, sharedInputs: [plusR, ...out.sharedInputs.slice(1)] }), {
     message: /canonical Fr/,
+  })
+})
+
+// — A public input must be the 0x word `prove` emits, not bare digits read as hex —
+itTamper('verify: rejects a public input without the 0x prefix', (t) => {
+  t.timeout(600_000)
+  const fixture = JSON.parse(readFileSync(WASM_FIXTURE_PATH!, 'utf8')) as ProofFixture
+  const out = prove(fixture.config, {
+    ...fixture.request,
+    manifestDir: fixture.manifestDir,
+    witnessGenPath: fixture.witnessGenPath,
+    witnessGenSidecarPath: fixture.witnessGenSidecarPath,
+  })
+  const bare = out.sharedInputs[0].slice(2)
+  t.throws(() => verify(fixture.manifestDir, { ...out, sharedInputs: [bare, ...out.sharedInputs.slice(1)] }), {
+    message: /not a 0x hex word/,
   })
 })
 

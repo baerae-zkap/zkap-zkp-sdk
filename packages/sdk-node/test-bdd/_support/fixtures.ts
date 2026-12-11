@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 
 export const HEX_RE = /^0x[0-9a-f]{64}$/i
 
-/** n=6, k=3 config matching `zkap-circuit/tests/groth16_integration.rs`. */
+/** n=6, k=3 config matching the reference circuit's Groth16 integration test. */
 export const DEFAULT_CONFIG = {
   maxJwtB64Len: 1024,
   maxPayloadB64Len: 640,
@@ -74,8 +74,8 @@ export function placeholderRequest(cfg: CircuitParams, manifestDir: string) {
   }
 }
 
-/** Loads a `proof_fixture.json` produced by zkap-service's
- * `gen_proof_fixture` integration test. */
+/** Loads a `proof_fixture.json` produced by the circuit's proof-fixture
+ * generator. */
 export type ProofFixture = {
   manifestDir: string
   /** App-supplied path to `witness_gen.wasm` (decoupled from the CRS bundle). */

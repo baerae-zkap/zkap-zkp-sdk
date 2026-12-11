@@ -16,8 +16,6 @@ use crate::{
 
 #[derive(Debug, Error)]
 enum AnchorError {
-    #[error("Invalid parameters provided: {0}")]
-    InvalidParameters(String),
     #[error("Dimension mismatch: {0}")]
     DimensionMismatch(String),
     #[error("Underlying cryptographic error: {0}")]
@@ -73,13 +71,24 @@ pub fn generate_anchor(
 
 /// Slot selector (`1` = slot filled by a presented secret) for `k` secrets
 /// against the anchor evaluations. Secrets must be in slot-ascending order;
-/// permutations are not searched. Fails with "No valid selector found" when no
-/// combination matches, which includes an anchor of the wrong length.
+/// permutations are not searched. Fails with
+/// [`ApplicationError::NoValidSelector`] when no combination matches, and with
+/// [`ApplicationError::AnchorEvaluationCount`] or
+/// [`ApplicationError::SelectorSecretCount`] on a wrong length. An evaluation at or above the field modulus is rejected rather than reduced,
+/// as the circuit rejects it.
 pub fn derive_selector(
     config: &CircuitConfig,
     secrets: &[AnchorSecret],
     anchor_evaluations: &[String],
 ) -> Result<Vec<u8>, ApplicationError> {
+    let expected = (config.n - config.k + 1) as usize;
+    if anchor_evaluations.len() != expected {
+        return Err(ApplicationError::AnchorEvaluationCount {
+            expected,
+            got: anchor_evaluations.len(),
+        });
+    }
+
     let matrix = VandermondeMatrix::new(config.n as usize, config.k as usize);
     let x_list: Vec<F> = secrets
         .iter()
@@ -103,10 +112,10 @@ pub fn derive_selector(
     let (_, n) = matrix.dimensions();
     let k = matrix.k;
     if x_list.len() != k {
-        return Err(ApplicationError::InvalidFormat(
-            AnchorError::DimensionMismatch("Number of known secrets must match k".into())
-                .to_string(),
-        ));
+        return Err(ApplicationError::SelectorSecretCount {
+            expected: k,
+            got: x_list.len(),
+        });
     }
 
     for index_combo in generate_combinations(n, k) {
@@ -121,9 +130,7 @@ pub fn derive_selector(
             return Ok(selector);
         }
     }
-    Err(ApplicationError::InvalidFormat(
-        AnchorError::InvalidParameters("No valid selector found".into()).to_string(),
-    ))
+    Err(ApplicationError::NoValidSelector)
 }
 
 /// `H(v[0])`, then `H(prev, v[i])`: the circuit's `hanchor` recipe.
