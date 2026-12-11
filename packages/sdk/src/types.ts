@@ -96,9 +96,21 @@ export interface JsPrepareProverResult {
   timing?: JsPrepareProverTiming;
 }
 
+export interface JsReleasePins {
+  /** Lowercase sha256 hex of `<shape>-SHA256SUMS`. */
+  sums: string;
+  /** Lowercase sha256 hex of `witness_gen.json`. */
+  witnessGenJson: string;
+}
+
 export interface JsLoadReleaseOpts {
   releaseDir: string;
   shape: string;
+  /**
+   * Digests that pin the release. With them the witness generator is staged
+   * too, and a file that does not match throws with code `RELEASE_PIN_MISMATCH`.
+   */
+  expected?: JsReleasePins;
 }
 
 export interface JsLoadReleaseResult {
@@ -106,6 +118,10 @@ export interface JsLoadReleaseResult {
   manifestJson: string;
   shape: string;
   releaseSha: string;
+  /** Staged `witness_gen.wasm`, when `expected` was given. */
+  witnessGenPath?: string;
+  /** Staged `witness_gen.json`, when `expected` was given. */
+  witnessGenSidecarPath?: string;
 }
 
 export interface JsVerifyInput {
@@ -129,6 +145,7 @@ export type ProofRequest = JsProofRequest;
 export type ProveTiming = JsProveTiming;
 export type PrepareProverResult = JsPrepareProverResult;
 export type PrepareProverTiming = JsPrepareProverTiming;
+export type ReleasePins = JsReleasePins;
 export type LoadReleaseOpts = JsLoadReleaseOpts;
 export type LoadReleaseResult = JsLoadReleaseResult;
 export type VerifyInput = JsVerifyInput;

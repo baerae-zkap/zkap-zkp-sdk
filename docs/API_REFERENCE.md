@@ -309,8 +309,17 @@ manifest-backed directory. Node.js only.
 ```
 
 Every artifact is SHA256-checked against `<shape>-SHA256SUMS` before staging.
-The witness generator (`witness_gen.wasm` + its `witness_gen.json` sidecar) is
-distributed separately; pass its local paths to `prove()`.
+On unix the bundle is staged under `<os.tmpdir()>/zkap-release-<uid>/`, a
+directory only the current user may open.
+
+To pin the release, pass `expected` with the lowercase sha256 hex of
+`<releaseDir>/<shape>-SHA256SUMS` and of `<releaseDir>/witness_gen.json`.
+`loadRelease` then checks both files in the read it uses, stages
+`witness_gen.{wasm,json}` beside the bundle (the wasm checked against the
+sidecar's sha256, the sidecar against the bundle's `ar1cs_blake3`) and returns
+their paths. Every file `prove()` reads is then covered by the two pins, as
+long as you pass the returned witness paths. A file that does not match throws
+with `code` `RELEASE_PIN_MISMATCH`.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -318,12 +327,23 @@ distributed separately; pass its local paths to `prove()`.
 | `manifestJson` | `string` | Raw staged manifest JSON |
 | `shape` | `string` | Echoed release shape |
 | `releaseSha` | `string` | First 16 hex chars of SHA256 of `<shape>-SHA256SUMS` |
+| `witnessGenPath` | `string?` | Staged `witness_gen.wasm`, with `expected` |
+| `witnessGenSidecarPath` | `string?` | Staged `witness_gen.json`, with `expected` |
 
 ```typescript
-import { loadCircuitConfig, loadRelease, prove } from '@baerae/zkap-zkp/node';
+import { loadRelease, prove } from '@baerae/zkap-zkp/node';
 
-const release = await loadRelease({ releaseDir: '/path/to/flat-release', shape: '3-of-6' });
-const config = await loadCircuitConfig(release.stagedDir);
+const release = await loadRelease({
+  releaseDir: '/path/to/flat-release',
+  shape: '3-of-6',
+  expected: { sums: '<sha256 of 3-of-6-SHA256SUMS>', witnessGenJson: '<sha256 of witness_gen.json>' },
+});
+const proof = await prove({
+  ...request,
+  manifestDir: release.stagedDir,
+  witnessGenPath: release.witnessGenPath!,
+  witnessGenSidecarPath: release.witnessGenSidecarPath!,
+});
 ```
 
 ---
@@ -411,3 +431,5 @@ All functions throw on invalid input. Common error cases:
 |-------|-------|
 | `release artifact <name>: expected <a>, got <b>` from `loadRelease` | A release artifact does not match `<shape>-SHA256SUMS` |
 | `config.json SHA256 mismatch` | `config.json` no longer matches `manifest.json` |
+| `RELEASE_PIN_MISMATCH` from `loadRelease` | `<shape>-SHA256SUMS` or `witness_gen.json` does not hash to `expected` |
+| `refusing to stage into …` from `loadRelease` | The staging directory is a symlink, another user's, or open to group or others |

@@ -1,6 +1,7 @@
 //! `manifest.json` of a CRS bundle, and the `witness_gen.json` sidecar of the
-//! separately shipped `witness_gen.wasm`. The schema is parsed strictly: every
-//! non-optional field must be present even where the SDK never reads it.
+//! separately shipped `witness_gen.wasm`. Every non-optional field must be
+//! present even where the SDK never reads it; fields the SDK does not know,
+//! such as a `signature` older releases carry, are ignored.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -33,8 +34,6 @@ pub struct Manifest {
     pub toxic_waste_disclosure: ToxicWasteDisclosure,
     /// Build metadata.
     pub build: BuildMetadata,
-    /// Optional ed25519 manifest signature (not checked by the SDK).
-    pub signature: Option<String>,
 }
 
 /// Constraint-system counts.
@@ -271,4 +270,28 @@ fn is_64_lc_hex(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Releases built before the field was dropped still carry `signature`.
+    #[test]
+    fn a_manifest_with_a_signature_key_parses() {
+        let entry = r#"{"path":"x","sha256":"00","size":1,"kind":"x"}"#;
+        let json = format!(
+            r#"{{"manifest_version":"1","circuit_id":"c","circuit_tag":"t","curve":"bls12-381",
+            "proof_system":"groth16","ar1cs_blake3":"00",
+            "shape":{{"num_instance":9,"num_witness":1,"num_constraints":1}},
+            "public_input_names":[],
+            "artifacts":{{"ar1cs":{entry},"pk":{entry},"vk":{entry},"pvk":{entry},"circuit_config":{entry}}},
+            "setup_provenance":{{"kind":"os-rng"}},
+            "toxic_waste_disclosure":{{"kind":"k","trust_model":"m"}},
+            "build":{{"circuit_repo":"r","circuit_commit":"c","ark_ar1cs_rev":"a","rustc":"r","built_at":"b"}},
+            "signature":"ed25519:00"}}"#
+        );
+        let manifest: Manifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(manifest.circuit_id, "c");
+    }
 }

@@ -35,6 +35,7 @@ pub enum ZkpErrorCode {
     NoValidSelector,
     DimensionMismatch,
     InvalidInput,
+    ReleasePinMismatch,
     GenericFailure,
 }
 
@@ -44,6 +45,7 @@ impl AsRef<str> for ZkpErrorCode {
             ZkpErrorCode::NoValidSelector => "NO_VALID_SELECTOR",
             ZkpErrorCode::DimensionMismatch => "DIMENSION_MISMATCH",
             ZkpErrorCode::InvalidInput => "INVALID_INPUT",
+            ZkpErrorCode::ReleasePinMismatch => "RELEASE_PIN_MISMATCH",
             ZkpErrorCode::GenericFailure => "GenericFailure",
         }
     }
@@ -201,8 +203,8 @@ fn bundle(dir: &Path) -> napi::Result<(Arc<Bundle>, BundleLoadTiming)> {
         timing.manifest_ms = elapsed_ms(manifest_start);
 
         let artifact_start = Instant::now();
-        let (artifact_set, artifacts) = ArtifactSet::load_unsigned_with_timing(&manifest, dir)
-            .map_err(|e| napi::Error::from_reason(format!("ArtifactSet::load_unsigned: {e}")))?;
+        let (artifact_set, artifacts) = ArtifactSet::load_with_timing(&manifest, dir)
+            .map_err(|e| napi::Error::from_reason(format!("ArtifactSet::load: {e}")))?;
         timing.artifact_load_ms = elapsed_ms(artifact_start);
         timing.artifacts = artifacts;
         Ok::<_, napi::Error>(Bundle {
@@ -790,10 +792,24 @@ pub struct JsLoadReleaseOpts {
     /// `1-of-1-manifest.json`, `1-of-1-SHA256SUMS`, …). The witness
     /// generator is not part of it.
     pub release_dir: String,
-    /// Shape of the release to stage, e.g. `"1-of-1"` or `"3-of-3"`. Any
+    /// Shape of the release to stage, e.g. `"1-of-1"` or `"3-of-6"`. Any
     /// `[A-Za-z0-9._-]` name is accepted; it selects the `<shape>-`
     /// prefixed artifacts in `releaseDir`.
     pub shape: String,
+    /// Digests that pin the release. With them, `loadRelease` also stages
+    /// the release's `witness_gen.{wasm,json}` and returns their paths.
+    pub expected: Option<JsReleasePins>,
+}
+
+/// Lowercase sha256 hex of two files in `releaseDir`. Every staged artifact
+/// is checked against `<shape>-SHA256SUMS` and `witness_gen.wasm` against
+/// `witness_gen.json`, so these two pin everything `prove` reads.
+#[napi(object)]
+pub struct JsReleasePins {
+    /// sha256 of `<shape>-SHA256SUMS`.
+    pub sums: String,
+    /// sha256 of `witness_gen.json`.
+    pub witness_gen_json: String,
 }
 
 /// Result of `loadRelease`.
@@ -809,15 +825,23 @@ pub struct JsLoadReleaseResult {
     /// Raw per-shape manifest.json text (already SHA-verified by the
     /// loader). Parse with `JSON.parse` on the JS side.
     pub manifest_json: String,
-    /// Echoed shape post-validation (e.g. `"1-of-1"` / `"3-of-3"`).
+    /// Echoed shape post-validation (e.g. `"1-of-1"` / `"3-of-6"`).
     pub shape: String,
     /// First 16 hex of SHA256 of the per-shape `<shape>-SHA256SUMS`
     /// (cache key). Stable across re-bakes of the same release.
     pub release_sha: String,
+    /// Staged `witness_gen.wasm`, when `expected` was given. Pass it to
+    /// `prove` / `prepareProver`.
+    pub witness_gen_path: Option<String>,
+    /// Staged `witness_gen.json`, when `expected` was given.
+    pub witness_gen_sidecar_path: Option<String>,
 }
 
 /// Convert the circuit release bundle's flat prefixed layout into a
-/// SHA-verified unprefixed staged directory under `os.tmpdir()`.
+/// SHA-verified unprefixed staged directory. On unix it lives under
+/// `<os.tmpdir()>/zkap-release-<uid>`, which only the current user may open;
+/// a staging root that is not is refused, and a staged directory group or
+/// others may open is staged again.
 ///
 /// Idempotent: a second call with the same `{ releaseDir, shape }`
 /// returns the same `stagedDir` (sub-second warm-cache re-verify).
@@ -826,15 +850,36 @@ pub struct JsLoadReleaseResult {
 /// Errors surface as `napi::Error` whose message starts with
 /// `loadRelease:` followed by the underlying `ReleaseError` display
 /// (e.g. `loadRelease: release artifact pk.bin: expected <a>, got <b>`).
+/// A file that does not match `expected` has `code` `RELEASE_PIN_MISMATCH`.
 #[napi]
-pub fn load_release(opts: JsLoadReleaseOpts) -> napi::Result<JsLoadReleaseResult> {
-    let loaded = zkap_zkp_prover::load_release(Path::new(&opts.release_dir), &opts.shape)
-        .map_err(|e| napi::Error::from_reason(format!("loadRelease: {e}")))?;
+pub fn load_release(opts: JsLoadReleaseOpts) -> napi::Result<JsLoadReleaseResult, ZkpErrorCode> {
+    let pins = opts.expected.map(|p| zkap_zkp_prover::ReleasePins {
+        sums: p.sums,
+        witness_gen_json: p.witness_gen_json,
+    });
+    let loaded =
+        zkap_zkp_prover::load_release(Path::new(&opts.release_dir), &opts.shape, pins.as_ref())
+            .map_err(|e| {
+                let code = match e {
+                    zkap_zkp_prover::ReleaseError::PinMismatch { .. } => {
+                        ZkpErrorCode::ReleasePinMismatch
+                    }
+                    _ => ZkpErrorCode::GenericFailure,
+                };
+                napi::Error::new(code, format!("loadRelease: {e}"))
+            })?;
+    let path = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+    let (witness_gen_path, witness_gen_sidecar_path) = loaded
+        .witness_gen
+        .map(|w| (path(w.wasm), path(w.sidecar)))
+        .unzip();
     Ok(JsLoadReleaseResult {
-        staged_dir: loaded.staged_dir.to_string_lossy().into_owned(),
+        staged_dir: path(loaded.staged_dir),
         manifest_json: loaded.manifest_json,
         shape: loaded.shape,
         release_sha: loaded.release_sha,
+        witness_gen_path,
+        witness_gen_sidecar_path,
     })
 }
 

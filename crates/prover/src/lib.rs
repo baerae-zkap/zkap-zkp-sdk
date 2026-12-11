@@ -14,5 +14,5 @@ mod release;
 mod wire;
 
 pub use error::ReleaseError;
-pub use release::{load_release, load_witness_gen, LoadedRelease};
+pub use release::{load_release, load_witness_gen, LoadedRelease, ReleasePins, StagedWitnessGen};
 pub use wire::{decode_witness_bundles, proof_from_words, proof_words};

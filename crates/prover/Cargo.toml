@@ -34,3 +34,7 @@ ark-serialize = "0.6"
 # on-chain words.
 ark-bls12-381 = "0.6"
 ark-ff = "0.6"
+
+# The current uid, to stage only into a directory this user owns.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }

@@ -59,6 +59,24 @@ pub enum ReleaseError {
     #[error("release-lock failure: {0}")]
     LockFailure(String),
 
+    /// A pinned file does not hash to its pin.
+    #[error("{file} does not match its pin: expected {expected}, got {actual}")]
+    PinMismatch {
+        /// File name in the release directory.
+        file: String,
+        /// The pin.
+        expected: String,
+        /// sha256 of the file.
+        actual: String,
+    },
+
+    /// The staging root or lock is not a directory/file only the current
+    /// user can open.
+    #[error(
+        "refusing to stage into {0}: not owned by the current user, or open to group or others"
+    )]
+    UnsafeStagingDir(String),
+
     /// Generic IO error during stage / verify.
     #[error("release IO error: {0}")]
     IoError(#[from] io::Error),

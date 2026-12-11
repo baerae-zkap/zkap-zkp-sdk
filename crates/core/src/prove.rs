@@ -2,7 +2,7 @@
 //! witness bundles from `witness_gen.wasm`, verify proofs.
 
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -203,10 +203,8 @@ pub enum ArtifactError {
         #[source]
         source: std::io::Error,
     },
-    /// `circuit.ar1cs` failed format or checksum validation.
-    #[error("circuit.ar1cs parse error: {0}")]
-    ArcsFormat(String),
-    /// A key or `config.json` failed to decode.
+    /// An artifact failed to decode (for `ar1cs`, including its trailer
+    /// checksum).
     #[error("{what} deserialize error: {message}")]
     Deserialize {
         /// Artifact name.
@@ -217,7 +215,7 @@ pub enum ArtifactError {
     /// A file disagrees with its manifest hash.
     #[error("hash mismatch on {field}: expected {expected}, got {got}")]
     HashMismatch {
-        /// Manifest field.
+        /// Artifact name, or `ar1cs_blake3` for the `.ar1cs` body hash.
         field: &'static str,
         /// Manifest value.
         expected: String,
@@ -256,44 +254,48 @@ pub struct ArtifactSet {
 
 impl ArtifactSet {
     /// Load every artifact in `manifest` from `dir`, checking each sha256 and
-    /// the `.ar1cs` body hash against the manifest. The manifest itself is
-    /// trusted as given; its signature is not checked.
-    pub fn load_unsigned(manifest: &Manifest, dir: &Path) -> Result<Self, ArtifactError> {
-        Ok(Self::load_unsigned_with_timing(manifest, dir)?.0)
+    /// the `.ar1cs` body hash against the manifest. Whether the manifest is
+    /// the right one is the caller's to check (`loadRelease` checks it against
+    /// the release's `SHA256SUMS`).
+    pub fn load(manifest: &Manifest, dir: &Path) -> Result<Self, ArtifactError> {
+        Ok(Self::load_with_timing(manifest, dir)?.0)
     }
 
-    /// [`Self::load_unsigned`] plus per-artifact timing.
-    pub fn load_unsigned_with_timing(
+    /// [`Self::load`] plus per-artifact timing.
+    pub fn load_with_timing(
         manifest: &Manifest,
         dir: &Path,
     ) -> Result<(Self, ArtifactLoadTiming), ArtifactError> {
         let total_start = Instant::now();
         let mut timing = ArtifactLoadTiming::default();
 
+        let artifacts = &manifest.artifacts;
         let start = Instant::now();
-        let prepared_arcs = load_arcs(dir, &manifest.artifacts.ar1cs, &manifest.ar1cs_blake3)?;
+        let prepared_arcs = load_arcs(dir, &artifacts.ar1cs, &manifest.ar1cs_blake3)?;
         timing.ar1cs_ms = elapsed_ms(start);
 
         let start = Instant::now();
-        let pk = load_canonical::<ProvingKey<E>>(dir, &manifest.artifacts.pk, "pk")?;
+        let pk = load_canonical::<ProvingKey<E>>(dir, &artifacts.pk, "pk")?;
         timing.pk_ms = elapsed_ms(start);
 
         // vk.bin is checked like the others; proving and verifying use pk and pvk.
         let start = Instant::now();
-        load_canonical::<VerifyingKey<E>>(dir, &manifest.artifacts.vk, "vk")?;
+        load_canonical::<VerifyingKey<E>>(dir, &artifacts.vk, "vk")?;
         timing.vk_ms = elapsed_ms(start);
 
         let start = Instant::now();
-        let pvk = load_canonical::<PreparedVerifyingKey<E>>(dir, &manifest.artifacts.pvk, "pvk")?;
+        let pvk = load_canonical::<PreparedVerifyingKey<E>>(dir, &artifacts.pvk, "pvk")?;
         timing.pvk_ms = elapsed_ms(start);
 
         let start = Instant::now();
-        let cfg = load_circuit_config(dir, &manifest.artifacts.circuit_config)?;
+        let cfg = read_hashed(dir, &artifacts.circuit_config, "circuit_config", |r| {
+            serde_json::from_reader(r).map_err(|e| e.to_string())
+        })?;
         timing.circuit_config_ms = elapsed_ms(start);
 
-        if let Some(entry) = manifest.artifacts.evm_verifier.as_ref() {
+        if let Some(entry) = artifacts.evm_verifier.as_ref() {
             let start = Instant::now();
-            verify_sha256(dir, entry, "artifacts.evm_verifier.sha256")?;
+            read_hashed(dir, entry, "evm_verifier", |_| Ok(()))?;
             timing.evm_verifier_ms = elapsed_ms(start);
         }
 
@@ -318,37 +320,60 @@ fn io_err(path: &Path, source: std::io::Error) -> ArtifactError {
     }
 }
 
-fn load_circuit_config(dir: &Path, entry: &ArtifactEntry) -> Result<CircuitConfig, ArtifactError> {
-    let path = dir.join(&entry.path);
-    let bytes = std::fs::read(&path).map_err(|e| io_err(&path, e))?;
-    let sha_hex = hex::encode(Sha256::digest(&bytes));
-    if sha_hex != entry.sha256 {
-        return Err(ArtifactError::HashMismatch {
-            field: "artifacts.circuit_config.sha256",
-            expected: entry.sha256.clone(),
-            got: sha_hex,
-        });
-    }
-    serde_json::from_slice(&bytes).map_err(|e| ArtifactError::Deserialize {
-        what: "circuit_config",
-        message: format!("{e}"),
-    })
+/// Feeds every byte read through it into a SHA-256.
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256,
 }
 
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.hasher.update(&buf[..n]);
+        Ok(n)
+    }
+}
+
+/// Decode `entry` in the same read that hashes it, so the bytes checked are
+/// the bytes decoded. The value is returned only if the whole file matches
+/// the manifest's sha256; a mismatch wins over a decode error.
+fn read_hashed<T>(
+    dir: &Path,
+    entry: &ArtifactEntry,
+    what: &'static str,
+    decode: impl FnOnce(&mut HashingReader<BufReader<File>>) -> Result<T, String>,
+) -> Result<T, ArtifactError> {
+    let path = dir.join(&entry.path);
+    let file = File::open(&path).map_err(|e| io_err(&path, e))?;
+    let mut reader = HashingReader {
+        inner: BufReader::with_capacity(1 << 20, file),
+        hasher: Sha256::new(),
+    };
+    let value = decode(&mut reader);
+    std::io::copy(&mut reader, &mut std::io::sink()).map_err(|e| io_err(&path, e))?;
+    let got = hex::encode(reader.hasher.finalize());
+    if got != entry.sha256 {
+        return Err(ArtifactError::HashMismatch {
+            field: what,
+            expected: entry.sha256.clone(),
+            got,
+        });
+    }
+    value.map_err(|message| ArtifactError::Deserialize { what, message })
+}
+
+/// `circuit.ar1cs`, read once: its sha256, the `.ar1cs` trailer checksum and
+/// the matrices all come from the same bytes, and the body hash must equal
+/// the manifest's `ar1cs_blake3`.
 fn load_arcs(
     dir: &Path,
     entry: &ArtifactEntry,
     expected_body_blake3_hex: &str,
 ) -> Result<PreparedArcs<F>, ArtifactError> {
-    let path = dir.join(&entry.path);
-    verify_sha256(dir, entry, "artifacts.ar1cs.sha256")?;
-
-    // Parsing verifies the 32-byte trailer against the body, so the trailer
-    // is the body hash; streaming from disk avoids buffering the whole file.
-    let file = File::open(&path).map_err(|e| io_err(&path, e))?;
-    let arcs = ArcsFile::<F>::read_seek(&mut BufReader::new(file))
-        .map_err(|e| ArtifactError::ArcsFormat(format!("{e}")))?;
-    let body_blake3_hex = hex::encode(read_ar1cs_trailer(&path)?);
+    let arcs = read_hashed(dir, entry, "ar1cs", |r| {
+        ArcsFile::<F>::read(r).map_err(|e| e.to_string())
+    })?;
+    let body_blake3_hex = hex::encode(arcs.body_blake3());
     if body_blake3_hex != expected_body_blake3_hex {
         return Err(ArtifactError::HashMismatch {
             field: "ar1cs_blake3",
@@ -359,73 +384,20 @@ fn load_arcs(
     Ok(arcs.prepare())
 }
 
-/// Hash-check, then decode without subgroup checks: the sha256 already binds
-/// the bytes to the manifest, and a wrong key fails at prove/verify.
+/// Decode without subgroup checks: the sha256 binds the bytes to the
+/// manifest, and a wrong key fails at prove/verify.
 fn load_canonical<T: CanonicalDeserialize>(
     dir: &Path,
     entry: &ArtifactEntry,
     what: &'static str,
 ) -> Result<T, ArtifactError> {
-    let field = match what {
-        "pk" => "artifacts.pk.sha256",
-        "vk" => "artifacts.vk.sha256",
-        _ => "artifacts.pvk.sha256",
-    };
-    verify_sha256(dir, entry, field)?;
-    let path = dir.join(&entry.path);
-    let file = File::open(&path).map_err(|e| io_err(&path, e))?;
-    T::deserialize_uncompressed_unchecked(&mut BufReader::new(file)).map_err(|e| {
-        ArtifactError::Deserialize {
-            what,
-            message: format!("{e}"),
-        }
+    read_hashed(dir, entry, what, |r| {
+        T::deserialize_uncompressed_unchecked(r).map_err(|e| e.to_string())
     })
 }
 
 fn elapsed_ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1_000.0
-}
-
-fn verify_sha256(
-    dir: &Path,
-    entry: &ArtifactEntry,
-    field: &'static str,
-) -> Result<(), ArtifactError> {
-    let path = dir.join(&entry.path);
-    let file = File::open(&path).map_err(|e| io_err(&path, e))?;
-    let mut reader = BufReader::new(file);
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 1024 * 1024];
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| io_err(&path, e))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let sha_hex = hex::encode(hasher.finalize());
-    if sha_hex != entry.sha256 {
-        return Err(ArtifactError::HashMismatch {
-            field,
-            expected: entry.sha256.clone(),
-            got: sha_hex,
-        });
-    }
-    Ok(())
-}
-
-fn read_ar1cs_trailer(path: &Path) -> Result<[u8; 32], ArtifactError> {
-    let mut file = File::open(path).map_err(|e| io_err(path, e))?;
-    let len = file.metadata().map_err(|e| io_err(path, e))?.len();
-    if len < 32 {
-        return Err(ArtifactError::ArcsFormat(
-            "file too short to contain checksum trailer".into(),
-        ));
-    }
-    file.seek(SeekFrom::End(-32)).map_err(|e| io_err(path, e))?;
-    let mut trailer = [0u8; 32];
-    file.read_exact(&mut trailer).map_err(|e| io_err(path, e))?;
-    Ok(trailer)
 }
 
 #[cfg(test)]
@@ -452,8 +424,12 @@ mod tests {
         }
     }
 
+    const CONFIG_JSON: &str = r#"{"max_jwt_b64_len":0,"max_payload_b64_len":0,"max_aud_len":0,
+        "max_exp_len":0,"max_iss_len":0,"max_nonce_len":0,"max_sub_len":0,"n":1,"k":1,
+        "tree_height":0,"num_audience_limit":1,"claims":[],"forbidden_string":""}"#;
+
     /// A real Groth16 setup of [`PublicInputs`] with `n` inputs.
-    fn artifact(n: usize) -> ArtifactSet {
+    fn setup(n: usize) -> (ProvingKey<E>, ArcsFile<F>) {
         let pk =
             Groth16::<E>::generate_random_parameters_with_reduction(PublicInputs(n), &mut OsRng)
                 .unwrap();
@@ -463,18 +439,19 @@ mod tests {
         PublicInputs(n).generate_constraints(cs.clone()).unwrap();
         cs.finalize();
         let matrices = ConstraintMatrices::from_cs(&cs).unwrap();
-        let arcs = ArcsFile::from_matrices(CurveId::Bls12_381, &matrices).unwrap();
-        let cfg = serde_json::from_str(
-            r#"{"max_jwt_b64_len":0,"max_payload_b64_len":0,"max_aud_len":0,"max_exp_len":0,
-                "max_iss_len":0,"max_nonce_len":0,"max_sub_len":0,"n":1,"k":1,"tree_height":0,
-                "num_audience_limit":1,"claims":[],"forbidden_string":""}"#,
+        (
+            pk,
+            ArcsFile::from_matrices(CurveId::Bls12_381, &matrices).unwrap(),
         )
-        .unwrap();
+    }
+
+    fn artifact(n: usize) -> ArtifactSet {
+        let (pk, arcs) = setup(n);
         ArtifactSet {
             pvk: prepare_verifying_key(&pk.vk),
             pk,
             prepared_arcs: arcs.prepare(),
-            cfg,
+            cfg: serde_json::from_str(CONFIG_JSON).unwrap(),
         }
     }
 
@@ -555,5 +532,136 @@ mod tests {
             matches!(r, Err(ApplicationError::ProofGenerationFailed(_))),
             "{r:?}"
         );
+    }
+
+    fn uncompressed<T: CanonicalSerialize>(value: &T) -> Vec<u8> {
+        let mut out = Vec::new();
+        value.serialize_uncompressed(&mut out).unwrap();
+        out
+    }
+
+    /// Write `pk`'s bundle to a fresh directory and return it with its
+    /// manifest.
+    fn write_bundle(pk: &ProvingKey<E>, arcs: &ArcsFile<F>) -> (PathBuf, Manifest) {
+        let dir = std::env::temp_dir().join(format!(
+            "zkap-core-bundle-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ar1cs = Vec::new();
+        arcs.write(&mut ar1cs).unwrap();
+        let files = [
+            ("ar1cs", "circuit.ar1cs", ar1cs),
+            ("pk", "pk.bin", uncompressed(pk)),
+            ("vk", "vk.bin", uncompressed(&pk.vk)),
+            (
+                "pvk",
+                "pvk.bin",
+                uncompressed(&prepare_verifying_key(&pk.vk)),
+            ),
+            (
+                "circuit_config",
+                "config.json",
+                CONFIG_JSON.as_bytes().to_vec(),
+            ),
+        ];
+        let mut artifacts = serde_json::Map::new();
+        for (key, path, bytes) in files {
+            std::fs::write(dir.join(path), &bytes).unwrap();
+            artifacts.insert(
+                key.into(),
+                serde_json::json!({
+                    "path": path,
+                    "sha256": hex::encode(Sha256::digest(&bytes)),
+                    "size": bytes.len(),
+                    "kind": "test",
+                }),
+            );
+        }
+        let manifest = serde_json::from_value(serde_json::json!({
+            "manifest_version": "1",
+            "circuit_id": "test",
+            "circuit_tag": "test",
+            "curve": "bls12-381",
+            "proof_system": "groth16",
+            "ar1cs_blake3": hex::encode(arcs.body_blake3()),
+            "shape": {"num_instance": 9, "num_witness": 0, "num_constraints": 8},
+            "public_input_names": [],
+            "artifacts": artifacts,
+            "setup_provenance": {"kind": "os-rng"},
+            "toxic_waste_disclosure": {"kind": "test", "trust_model": "test"},
+            "build": {
+                "circuit_repo": "test",
+                "circuit_commit": "test",
+                "ark_ar1cs_rev": "test",
+                "rustc": "test",
+                "built_at": "test"
+            }
+        }))
+        .unwrap();
+        (dir, manifest)
+    }
+
+    #[test]
+    fn loads_a_bundle_written_to_disk() {
+        let (pk, arcs) = setup(8);
+        let (dir, manifest) = write_bundle(&pk, &arcs);
+        let set = ArtifactSet::load(&manifest, &dir).unwrap();
+        assert_eq!(set.pvk.vk, pk.vk);
+        let r = prove_bundles(&set, vec![bundle(&A, &A)]).unwrap();
+        assert_eq!(r.proofs.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `pvk.bin` is a FIFO that serves the real key on its first open and
+    /// another setup's key on the second: a loader that hashes and decodes in
+    /// separate opens would check one and use the other. The writer pauses
+    /// between writes so each open sees one key and then EOF.
+    #[cfg(unix)]
+    #[test]
+    fn decodes_the_same_bytes_it_hashes() {
+        let (pk, arcs) = setup(8);
+        let (other, _) = setup(8);
+        let (dir, manifest) = write_bundle(&pk, &arcs);
+        let fifo = dir.join("pvk.bin");
+        std::fs::remove_file(&fifo).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        let writes = [
+            uncompressed(&prepare_verifying_key(&pk.vk)),
+            uncompressed(&prepare_verifying_key(&other.vk)),
+        ];
+        let writer = {
+            let fifo = fifo.clone();
+            std::thread::spawn(move || {
+                for bytes in writes {
+                    std::fs::write(&fifo, bytes).unwrap();
+                    // Let the reader see EOF before the next open.
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+            })
+        };
+
+        let set = ArtifactSet::load(&manifest, &dir).unwrap();
+        assert_eq!(set.pvk.vk, pk.vk);
+
+        std::fs::read(&fifo).unwrap();
+        writer.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_an_artifact_that_does_not_match_the_manifest() {
+        let (pk, arcs) = setup(8);
+        let (other, _) = setup(8);
+        let (dir, manifest) = write_bundle(&pk, &arcs);
+        std::fs::write(dir.join("vk.bin"), uncompressed(&other.vk)).unwrap();
+        let e = ArtifactSet::load(&manifest, &dir).err().unwrap();
+        assert!(matches!(e, ArtifactError::HashMismatch { .. }), "{e}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

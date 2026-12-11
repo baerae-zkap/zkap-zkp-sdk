@@ -235,11 +235,27 @@ export interface JsLoadReleaseOpts {
    */
   releaseDir: string
   /**
-   * Shape of the release to stage, e.g. `"1-of-1"` or `"3-of-3"`. Any
+   * Shape of the release to stage, e.g. `"1-of-1"` or `"3-of-6"`. Any
    * `[A-Za-z0-9._-]` name is accepted; it selects the `<shape>-`
    * prefixed artifacts in `releaseDir`.
    */
   shape: string
+  /**
+   * Digests that pin the release. With them, `loadRelease` also stages
+   * the release's `witness_gen.{wasm,json}` and returns their paths.
+   */
+  expected?: JsReleasePins
+}
+/**
+ * Lowercase sha256 hex of two files in `releaseDir`. Every staged artifact
+ * is checked against `<shape>-SHA256SUMS` and `witness_gen.wasm` against
+ * `witness_gen.json`, so these two pin everything `prove` reads.
+ */
+export interface JsReleasePins {
+  /** sha256 of `<shape>-SHA256SUMS`. */
+  sums: string
+  /** sha256 of `witness_gen.json`. */
+  witnessGenJson: string
 }
 /**
  * Result of `loadRelease`.
@@ -259,17 +275,27 @@ export interface JsLoadReleaseResult {
    * loader). Parse with `JSON.parse` on the JS side.
    */
   manifestJson: string
-  /** Echoed shape post-validation (e.g. `"1-of-1"` / `"3-of-3"`). */
+  /** Echoed shape post-validation (e.g. `"1-of-1"` / `"3-of-6"`). */
   shape: string
   /**
    * First 16 hex of SHA256 of the per-shape `<shape>-SHA256SUMS`
    * (cache key). Stable across re-bakes of the same release.
    */
   releaseSha: string
+  /**
+   * Staged `witness_gen.wasm`, when `expected` was given. Pass it to
+   * `prove` / `prepareProver`.
+   */
+  witnessGenPath?: string
+  /** Staged `witness_gen.json`, when `expected` was given. */
+  witnessGenSidecarPath?: string
 }
 /**
  * Convert the circuit release bundle's flat prefixed layout into a
- * SHA-verified unprefixed staged directory under `os.tmpdir()`.
+ * SHA-verified unprefixed staged directory. On unix it lives under
+ * `<os.tmpdir()>/zkap-release-<uid>`, which only the current user may open;
+ * a staging root that is not is refused, and a staged directory group or
+ * others may open is staged again.
  *
  * Idempotent: a second call with the same `{ releaseDir, shape }`
  * returns the same `stagedDir` (sub-second warm-cache re-verify).
@@ -278,6 +304,7 @@ export interface JsLoadReleaseResult {
  * Errors surface as `napi::Error` whose message starts with
  * `loadRelease:` followed by the underlying `ReleaseError` display
  * (e.g. `loadRelease: release artifact pk.bin: expected <a>, got <b>`).
+ * A file that does not match `expected` has `code` `RELEASE_PIN_MISMATCH`.
  */
 export declare function loadRelease(opts: JsLoadReleaseOpts): JsLoadReleaseResult
 /** Per-proof verification verdict returned by `verify`. */

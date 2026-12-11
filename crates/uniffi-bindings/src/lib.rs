@@ -518,8 +518,8 @@ fn load_artifact_set(manifest_dir: &str) -> Result<ArtifactSet, ZkapError> {
         serde_json::from_slice(&manifest_bytes).map_err(|e| ZkapError::ApplicationError {
             message: format!("parse manifest.json: {e}"),
         })?;
-    ArtifactSet::load_unsigned(&manifest, dir).map_err(|e| ZkapError::ApplicationError {
-        message: format!("ArtifactSet::load_unsigned: {e}"),
+    ArtifactSet::load(&manifest, dir).map_err(|e| ZkapError::ApplicationError {
+        message: format!("ArtifactSet::load: {e}"),
     })
 }
 
