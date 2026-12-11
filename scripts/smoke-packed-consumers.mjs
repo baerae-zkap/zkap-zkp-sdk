@@ -18,6 +18,8 @@ const tmpRoot = mkdtempSync(join(tmpdir(), 'zkap-zkp-consumer-smoke-'))
 const packDir = join(tmpRoot, 'packs')
 const npmCacheDir = join(tmpRoot, 'npm-cache')
 const npmLogsDir = join(tmpRoot, 'npm-logs')
+// generateHash(['1']) on BLS12-381 Fr with the x5_255_3 Poseidon constants.
+const BLS_HASH_OF_ONE = '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207'
 
 mkdirSync(packDir, { recursive: true })
 
@@ -386,8 +388,8 @@ function smokeNodeConsumer(packedPackages) {
       `const { generateHash: generateHashSync } = require('@baerae/zkap-zkp/node-sync')\n` +
       `const { generateHash: generatePublicHash } = require('@baerae/zkap-zkp-node')\n\n` +
       `function assertHash(label, value) {\n` +
-      `  if (!/^0x[0-9a-f]{64}$/i.test(value)) {\n` +
-      `    throw new Error(label + ' returned unexpected hash output: ' + value)\n` +
+      `  if (value !== '${BLS_HASH_OF_ONE}') {\n` +
+      `    throw new Error(label + ' returned ' + value + ', not the BLS12-381 hash ${BLS_HASH_OF_ONE}')\n` +
       `  }\n` +
       `}\n\n` +
       `(async () => {\n` +
@@ -407,8 +409,8 @@ function smokeNodeConsumer(packedPackages) {
     `import { generateHash as generateNodeHash } from '@baerae/zkap-zkp/node'\n` +
       `import { generateHash as generatePublicHash } from '@baerae/zkap-zkp-node'\n\n` +
       `function assertHash(label, value) {\n` +
-      `  if (!/^0x[0-9a-f]{64}$/i.test(value)) {\n` +
-      `    throw new Error(label + ' returned unexpected hash output: ' + value)\n` +
+      `  if (value !== '${BLS_HASH_OF_ONE}') {\n` +
+      `    throw new Error(label + ' returned ' + value + ', not the BLS12-381 hash ${BLS_HASH_OF_ONE}')\n` +
       `  }\n` +
       `}\n\n` +
       `assertHash('node ESM', await generateNodeHash(['1']))\n` +
@@ -454,10 +456,9 @@ function smokeBrowserConsumer(packedPackages) {
     join(srcDir, 'main.js'),
     `import initRawWasm, { generateHash as generateRawWasmHash } from '@baerae/zkap-zkp-wasm'\n\n` +
       `async function main() {\n` +
-      `  const hashPattern = /^0x[0-9a-f]{64}$/i\n` +
       `  await initRawWasm()\n` +
       `  const directHash = generateRawWasmHash(['1'])\n\n` +
-      `  if (!hashPattern.test(directHash)) {\n` +
+      `  if (directHash !== '${BLS_HASH_OF_ONE}') {\n` +
       `    throw new Error('unexpected direct wasm hash output: ' + directHash)\n` +
       `  }\n\n` +
       `  document.getElementById('app').textContent = directHash\n` +
@@ -470,6 +471,20 @@ function smokeBrowserConsumer(packedPackages) {
 
   const viteBin = resolveViteBin()
   run(process.execPath, [viteBin, 'build'], { cwd: consumerDir })
+
+  // The browser bundle is only built; run the packed wasm itself in Node.
+  writeFileSync(
+    join(consumerDir, 'wasm-node-smoke.mjs'),
+    `import { readFileSync } from 'node:fs'\n` +
+      `import { generateHash, initSync } from '@baerae/zkap-zkp-wasm'\n\n` +
+      `initSync({ module: readFileSync(new URL('./node_modules/@baerae/zkap-zkp-wasm/pkg/zkap_zkp_wasm_bg.wasm', import.meta.url)) })\n` +
+      `const hash = generateHash(['1'])\n` +
+      `if (hash !== '${BLS_HASH_OF_ONE}') {\n` +
+      `  throw new Error('packed wasm returned ' + hash + ', not the BLS12-381 hash ${BLS_HASH_OF_ONE}')\n` +
+      `}\n` +
+      `console.log('Packed wasm smoke OK')\n`,
+  )
+  run('node', ['wasm-node-smoke.mjs'], { cwd: consumerDir })
 }
 
 function resolveViteBin() {

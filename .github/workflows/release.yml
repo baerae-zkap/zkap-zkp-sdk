@@ -44,6 +44,8 @@ jobs:
             binary_name: index.darwin-x64.node
             artifact_name: binary-x86_64-apple-darwin
             zigbuild: false
+            # x64 Node under Rosetta, so the x64 binary can be loaded below.
+            node_arch: x64
           - target: aarch64-apple-darwin
             os: macos-latest
             binary_name: index.darwin-arm64.node
@@ -90,6 +92,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '20'
+          architecture: ${{ matrix.node_arch }}
 
       - name: Install @napi-rs/cli
         if: ${{ !matrix.zigbuild }}
@@ -115,6 +118,11 @@ jobs:
           fi
           mv "$FOUND" "${{ matrix.binary_name }}"
 
+      - name: Load the binary and check the BLS12-381 hash
+        if: ${{ !matrix.zigbuild }}
+        working-directory: packages/sdk-node
+        run: node -e "const h = require('./${{ matrix.binary_name }}').generateHash(['1']); if (h !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') throw new Error(h)"
+
       - name: Build musl target
         if: ${{ matrix.zigbuild }}
         uses: addnab/docker-run-action@4f65fabd2431ebc8d299f8e5a018d79a769ae185
@@ -129,6 +137,7 @@ jobs:
             cargo build --release --target ${{ matrix.target }} -p zkap-zkp-node
             cp target/${{ matrix.target }}/release/libzkap_zkp_node.so \
               packages/sdk-node/${{ matrix.binary_name }}
+            node -e "const h = require('./packages/sdk-node/${{ matrix.binary_name }}').generateHash(['1']); if (h !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') throw new Error(h)"
 
       - name: Verify musl artifact
         if: ${{ matrix.zigbuild }}
