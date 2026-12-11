@@ -373,6 +373,16 @@ jobs:
       - name: Verify React Native package binaries
         run: node scripts/check-rn-native-artifacts.mjs
 
+      # Not committed; see the same step in release.yml.
+      - name: Add platform optionalDependencies to sdk-node
+        shell: bash
+        run: |
+          for dir in platform-packages/*/; do
+            name="$(node -p "require('./${dir}package.json').name")"
+            npm pkg set -w packages/sdk-node "optionalDependencies.${name}=${{ inputs.version }}"
+          done
+          node scripts/check-release-packages.mjs "${{ inputs.version }}" --injected
+
       - name: Run packed consumer smoke
         run: npm run smoke:packed-consumers
 

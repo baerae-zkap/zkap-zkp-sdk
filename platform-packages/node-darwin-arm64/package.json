@@ -1,6 +1,6 @@
 {
   "name": "@baerae/zkap-zkp-node-darwin-arm64",
-  "version": "0.1.14",
+  "version": "0.2.0",
   "description": "macOS arm64 binary for @baerae/zkap-zkp-node",
   "os": [
     "darwin"

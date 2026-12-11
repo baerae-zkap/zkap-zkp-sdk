@@ -1,6 +1,6 @@
 {
   "name": "@baerae/zkap-zkp",
-  "version": "0.1.14",
+  "version": "0.2.0",
   "description": "Node.js facade over @baerae/zkap-zkp-node: async and sync entry points.",
   "exports": {
     "./node": {
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@baerae/zkap-zkp-node": "0.1.14"
+    "@baerae/zkap-zkp-node": "0.2.0"
   },
   "peerDependenciesMeta": {
     "@baerae/zkap-zkp-node": {

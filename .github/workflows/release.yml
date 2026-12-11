@@ -448,6 +448,19 @@ jobs:
       - name: Verify React Native package binaries
         run: node scripts/check-rn-native-artifacts.mjs
 
+      # Not committed: the platform packages at this version are unpublished
+      # until the publish step below, which publishes them before sdk-node, so
+      # the lockfile could not record them. Added before the smoke so it packs
+      # sdk-node as it will be published.
+      - name: Add platform optionalDependencies to sdk-node
+        shell: bash
+        run: |
+          for dir in platform-packages/*/; do
+            name="$(node -p "require('./${dir}package.json').name")"
+            npm pkg set -w packages/sdk-node "optionalDependencies.${name}=${{ steps.version.outputs.value }}"
+          done
+          node scripts/check-release-packages.mjs "${{ steps.version.outputs.value }}" --injected
+
       - name: Run packed consumer smoke
         run: npm run smoke:packed-consumers
 
