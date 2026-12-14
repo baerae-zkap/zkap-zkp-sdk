@@ -81,6 +81,10 @@ A release is one PR and a tag.
    runs [`.github/workflows/release.yml`](./.github/workflows/release.yml), the only way to
    publish.
 
+A release candidate follows the same steps with version `x.y.z-rc.N` and tag `vx.y.z-rc.N`.
+The workflow publishes it under the npm `next` dist-tag, so `latest` stays on the last final
+release and only an install that names the rc version (or `@next`) gets it.
+
 The Node platform packages (`@baerae/zkap-zkp-node-<platform>`) are not in
 `packages/sdk-node/package.json` or the lockfile: each release version is unpublished until
 the release runs, so npm cannot lock it. The release workflow adds all 6 at the release
