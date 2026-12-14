@@ -6,11 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.0-rc.1] - 2026-12-14
+
+Release candidate for 0.2.0, published under the npm `next` dist-tag.
+Install it with the exact version: `npm install @baerae/zkap-zkp@0.2.0-rc.1`.
+
 ### Changed
 
 - CI: the release workflow publishes a release candidate (tag `vX.Y.Z-rc.N`, version `x.y.z-rc.N`) under the npm `next` dist-tag; `latest` stays on the last final release.
-
-## [0.2.0] - 2026-12-11
 
 ### Added
 
