@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Removed
 
 - **BREAKING: `prepareProver`'s `timing.evmVerifierMs` and `timing.vkMs`.** They timed the checks of those two files. Rust: `Artifacts::evm_verifier` and `vk`, and `ArtifactLoadTiming::evm_verifier_ms` and `vk_ms`, are gone.
-- Rust: `Manifest` and `ArtifactEntry` keep only the fields the SDK reads, and `Shape`, `SetupProvenance`, `PtauRef`, `Phase2Attestation`, `ContributionPublicKeyJson`, `ToxicWasteDisclosure` and `BuildMetadata` are gone.
+- **BREAKING: `loadRelease`'s `stagedDir` no longer holds `vk.bin` or `Groth16Verifier.sol`.** Read them from `releaseDir`. Staged directories are now named `zkap-release-v2-*`, so an older SDK on the same machine neither reuses nor deletes them.
+- **BREAKING (Rust):** `Manifest` and `ArtifactEntry` keep only the fields the SDK reads, and `Shape`, `SetupProvenance`, `PtauRef`, `Phase2Attestation`, `ContributionPublicKeyJson`, `ToxicWasteDisclosure` and `BuildMetadata` are gone.
 
 ## [0.2.0-rc.1] - 2026-12-14
 

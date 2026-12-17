@@ -4,9 +4,10 @@
 //! directly via `manifest_dir`.
 //!
 //! The loader is **CRS-only**: it stages the 5 per-shape CRS artifacts and
-//! nothing else; other files a release lists, such as `vk.bin`
-//! or `Groth16Verifier.sol`, are ignored. `witness_gen.wasm` is distributed independently of the CRS
-//! (see [`load_witness_gen`]); it is no longer part of this bundle.
+//! nothing else; other files a release lists, such as `vk.bin` or
+//! `Groth16Verifier.sol`, are ignored. `witness_gen.wasm` is distributed
+//! independently of the CRS (see [`load_witness_gen`]); it is no longer part
+//! of this bundle.
 //!
 //! ## Layout
 //!
@@ -30,7 +31,7 @@
 //! or group or others may open it), elsewhere under `<tmp>/`:
 //!
 //! ```text
-//! zkap-release-<release_sha>-<shape>/
+//! zkap-release-v2-<release_sha>-<shape>/
 //!   manifest.json
 //!   circuit.ar1cs
 //!   pk.bin
@@ -46,7 +47,8 @@
 //! `release_sha` is the first 16 hex of SHA256 of the **per-shape**
 //! `<shape>-SHA256SUMS` (NOT the top-level `SHA256SUMS`). Choosing
 //! per-shape ensures re-baking 1-of-1 never busts the 3-of-6 cache and
-//! vice versa.
+//! vice versa. `v2` names the set of staged files: SDKs up to 0.2.0-rc.1 stage
+//! more of them without it, and delete a directory that lacks any.
 //!
 //! ## Concurrency
 //!
@@ -260,7 +262,7 @@ fn load_release_in(
         }
         other => other?,
     }
-    let staged_dir = root.join(format!("zkap-release-{release_sha}-{shape}"));
+    let staged_dir = root.join(format!("zkap-release-v2-{release_sha}-{shape}"));
     let lock_path = staged_dir.with_extension("lock");
     let tmp_dir = staged_dir.with_extension("tmp");
 
