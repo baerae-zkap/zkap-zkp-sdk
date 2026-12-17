@@ -1,8 +1,9 @@
 name: Build React Native
 
-# Tag pushes intentionally do NOT trigger this workflow: release.yml builds
-# its own iOS/Android slices and never consumes these artifacts. Path filters
-# skip the matrix for changes that cannot affect the native module.
+# release.yml publishes the artifacts of the develop push run of the tagged
+# commit, so tag pushes do not trigger this workflow. Path filters skip the
+# matrix for changes that cannot affect the native module; a version bump edits
+# packages/sdk-react-native/package.json and always runs it.
 on:
   push:
     branches: [develop]
@@ -22,8 +23,10 @@ on:
       - 'scripts/check-rn-ios-runtime.mjs'
       - '.github/workflows/build-react-native.yml'
 
+# A newer push supersedes a PR run. Each develop commit keeps its own run,
+# because a release needs that commit's artifacts.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:

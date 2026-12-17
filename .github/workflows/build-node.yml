@@ -1,9 +1,9 @@
 name: Build Node.js binaries
 
-# Tag pushes intentionally do NOT trigger this workflow: release.yml builds
-# its own binaries and never consumes these artifacts, so a tag-time run here
-# only burned runners. Path filters skip the matrix for changes that cannot
-# affect the node binaries (docs, lockfile-only bumps, other packages).
+# release.yml publishes the artifacts of the develop push run of the tagged
+# commit, so tag pushes do not trigger this workflow. Path filters skip the
+# matrix for changes that cannot affect the node binaries; a version bump edits
+# packages/sdk-node/package.json and always runs it.
 on:
   push:
     branches: [main, develop]
@@ -31,6 +31,8 @@ jobs:
             os: macos-latest
             zigbuild: false
             binary_name: index.darwin-x64.node
+            # x64 Node under Rosetta, so the x64 binary can be loaded below.
+            node_arch: x64
           - target: aarch64-apple-darwin
             os: macos-latest
             zigbuild: false
@@ -79,6 +81,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          architecture: ${{ matrix.node_arch }}
 
       - name: Install @napi-rs/cli
         if: "!matrix.zigbuild"
@@ -104,6 +107,11 @@ jobs:
           fi
           mv "$FOUND" "${{ matrix.binary_name }}"
 
+      - name: Load the binary and check the BLS12-381 hash
+        if: "!matrix.zigbuild"
+        working-directory: packages/sdk-node
+        run: node -e "const h = require('./${{ matrix.binary_name }}').generateHash(['1']); if (h !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') throw new Error(h)"
+
       - name: Build (musl via napi-rs alpine Docker)
         if: matrix.zigbuild
         uses: addnab/docker-run-action@4f65fabd2431ebc8d299f8e5a018d79a769ae185  # v3
@@ -117,6 +125,7 @@ jobs:
             unset CC_aarch64_unknown_linux_musl CXX_aarch64_unknown_linux_musl
             cargo build --release --target ${{ matrix.target }} -p zkap-zkp-node
             cp target/${{ matrix.target }}/release/libzkap_zkp_node.so packages/sdk-node/${{ matrix.binary_name }}
+            node -e "const h = require('./packages/sdk-node/${{ matrix.binary_name }}').generateHash(['1']); if (h !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') throw new Error(h)"
 
       - name: Verify musl artifact
         if: matrix.zigbuild
