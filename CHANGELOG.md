@@ -15,6 +15,7 @@ Install it with the exact version: `npm install @baerae/zkap-zkp@0.2.0-rc.3`.
 ### Changed
 
 - CI: the release workflow publishes the native binaries built by the develop push of the tagged commit instead of building them again.
+- CI: the macOS and iOS builds run in two jobs instead of six. The supported platforms are the same.
 
 ### Fixed
 

@@ -22,21 +22,72 @@ on:
       - '.github/workflows/build-node.yml'
 
 jobs:
+  # One job for both architectures: macOS runners are scarce, and each job
+  # waits for its own.
+  build-macos:
+    runs-on: macos-26
+    name: Build macOS (arm64, x64)
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      # develop builds are released, so they compile without a restored cache.
+      - name: Rust cache
+        if: github.event_name == 'pull_request'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install @napi-rs/cli
+        run: npm install -g @napi-rs/cli
+
+      - name: Build
+        working-directory: packages/sdk-node
+        run: |
+          napi build --platform --release --target aarch64-apple-darwin
+          napi build --platform --release --target x86_64-apple-darwin
+
+      - name: Load the arm64 binary and check the BLS12-381 hash
+        working-directory: packages/sdk-node
+        run: node -e "const h = require('./index.darwin-arm64.node').generateHash(['1']); if (h !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') throw new Error(h)"
+
+      - name: Setup x64 Node.js (Rosetta)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          architecture: x64
+
+      - name: Load the x64 binary and check the BLS12-381 hash
+        working-directory: packages/sdk-node
+        run: node -e "const h = require('./index.darwin-x64.node').generateHash(['1']); if (h !== '0x4ed941c4dcfbce1cebae836d8adf3f2e2ee5e4ee0616ad1efc2a608a96223207') throw new Error(h)"
+
+      - name: Upload arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bindings-aarch64-apple-darwin
+          path: packages/sdk-node/index.darwin-arm64.node
+          if-no-files-found: error
+
+      - name: Upload x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bindings-x86_64-apple-darwin
+          path: packages/sdk-node/index.darwin-x64.node
+          if-no-files-found: error
+
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            zigbuild: false
-            binary_name: index.darwin-x64.node
-            # x64 Node under Rosetta, so the x64 binary can be loaded below.
-            node_arch: x64
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            zigbuild: false
-            binary_name: index.darwin-arm64.node
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             zigbuild: false
@@ -83,7 +134,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          architecture: ${{ matrix.node_arch }}
 
       - name: Install @napi-rs/cli
         if: "!matrix.zigbuild"
