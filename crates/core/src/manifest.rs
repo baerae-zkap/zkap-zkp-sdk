@@ -1,7 +1,6 @@
 //! `manifest.json` of a CRS bundle, and the `witness_gen.json` sidecar of the
-//! separately shipped `witness_gen.wasm`. Every non-optional field must be
-//! present even where the SDK never reads it; fields the SDK does not know
-//! are ignored.
+//! separately shipped `witness_gen.wasm`. Only the fields the SDK reads are
+//! declared; every other field of a release's `manifest.json` is ignored.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -10,41 +9,10 @@ use thiserror::Error;
 /// Per-shape `manifest.json`. Hashes are lowercase hex without `0x`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
-    /// Schema version.
-    pub manifest_version: String,
-    /// Circuit identifier.
-    pub circuit_id: String,
-    /// `{circuit_id}__{first 8 hex of sha256(config)}`.
-    pub circuit_tag: String,
-    /// Curve name.
-    pub curve: String,
-    /// Proof system.
-    pub proof_system: String,
     /// `body_blake3` of `circuit.ar1cs`; the CRS shape identity.
     pub ar1cs_blake3: String,
-    /// Constraint-system counts.
-    pub shape: Shape,
-    /// Public-input names in allocation order.
-    pub public_input_names: Vec<String>,
     /// Artifact files.
     pub artifacts: Artifacts,
-    /// Setup randomness provenance.
-    pub setup_provenance: SetupProvenance,
-    /// Trust-model disclosure.
-    pub toxic_waste_disclosure: ToxicWasteDisclosure,
-    /// Build metadata.
-    pub build: BuildMetadata,
-}
-
-/// Constraint-system counts.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Shape {
-    /// Instance variables, constant-1 wire included.
-    pub num_instance: u64,
-    /// Witness variables.
-    pub num_witness: u64,
-    /// Constraints.
-    pub num_constraints: u64,
 }
 
 /// Artifact files of the bundle.
@@ -54,12 +22,8 @@ pub struct Artifacts {
     pub ar1cs: ArtifactEntry,
     /// `pk.bin`.
     pub pk: ArtifactEntry,
-    /// `vk.bin`.
-    pub vk: ArtifactEntry,
     /// `pvk.bin`.
     pub pvk: ArtifactEntry,
-    /// `Groth16Verifier.sol`, optional.
-    pub evm_verifier: Option<ArtifactEntry>,
     /// `config.json`.
     pub circuit_config: ArtifactEntry,
 }
@@ -71,101 +35,6 @@ pub struct ArtifactEntry {
     pub path: String,
     /// SHA-256, lowercase hex.
     pub sha256: String,
-    /// Size in bytes.
-    pub size: u64,
-    /// Classification.
-    pub kind: String,
-    /// Schema owner of `circuit_config`.
-    pub schema_owner: Option<String>,
-    /// Schema reference of `circuit_config`.
-    pub schema_ref: Option<String>,
-}
-
-/// Setup randomness provenance, tagged by `kind`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum SetupProvenance {
-    /// OS randomness.
-    OsRng,
-    /// Deterministic seed.
-    Seed {
-        /// Hex seed.
-        seed: String,
-    },
-    /// Powers-of-Tau plus phase-2 ceremony.
-    Ceremony {
-        /// Powers-of-Tau reference.
-        ptau: PtauRef,
-        /// Phase-2 contributions.
-        phase2_attestations: Vec<Phase2Attestation>,
-    },
-}
-
-/// Powers-of-Tau reference.
-#[derive(Debug, Clone, Deserialize)]
-pub struct PtauRef {
-    /// Source URL or path.
-    pub source: String,
-    /// SHA-256 of the `.ptau` file.
-    pub sha256: String,
-    /// Maximum degree exponent.
-    pub max_power: u32,
-    /// Post-accumulator hash.
-    pub accumulator_hash: String,
-}
-
-/// One phase-2 contribution.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Phase2Attestation {
-    /// Contributor identifier.
-    pub contributor_id: String,
-    /// Contribution hash.
-    pub contribution_hash: String,
-    /// Contribution public key.
-    pub public_key: ContributionPublicKeyJson,
-    /// RFC3339 timestamp.
-    pub timestamp: String,
-    /// Verifier identifier.
-    pub verifier: String,
-}
-
-/// Phase-2 contribution public key.
-#[derive(Debug, Clone, Deserialize)]
-pub struct ContributionPublicKeyJson {
-    /// `g1_s`.
-    pub g1_s: String,
-    /// `g1_s_alpha`.
-    pub g1_s_alpha: String,
-    /// `g2_alpha`.
-    pub g2_alpha: String,
-    /// Transcript hash.
-    pub transcript_hash: String,
-}
-
-/// Trust-model disclosure.
-#[derive(Debug, Clone, Deserialize)]
-pub struct ToxicWasteDisclosure {
-    /// Disclosure kind.
-    pub kind: String,
-    /// Trust assumption.
-    pub trust_model: String,
-    /// Attestation-chain hash.
-    pub destroy_log: Option<String>,
-}
-
-/// Build metadata.
-#[derive(Debug, Clone, Deserialize)]
-pub struct BuildMetadata {
-    /// Circuit repository.
-    pub circuit_repo: String,
-    /// Circuit commit.
-    pub circuit_commit: String,
-    /// `ark-ar1cs` revision.
-    pub ark_ar1cs_rev: String,
-    /// `rustc --version`.
-    pub rustc: String,
-    /// RFC3339 build time.
-    pub built_at: String,
 }
 
 /// `witness_gen.json`: integrity hash of the wasm and the CRS shapes
@@ -277,20 +146,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_manifest_with_a_signature_key_parses() {
-        let entry = r#"{"path":"x","sha256":"00","size":1,"kind":"x"}"#;
+    fn a_manifest_needs_only_the_fields_the_sdk_reads() {
+        let entry = r#"{"path":"x","sha256":"00","size":1}"#;
         let json = format!(
-            r#"{{"manifest_version":"1","circuit_id":"c","circuit_tag":"t","curve":"bls12-381",
-            "proof_system":"groth16","ar1cs_blake3":"00",
-            "shape":{{"num_instance":9,"num_witness":1,"num_constraints":1}},
-            "public_input_names":[],
-            "artifacts":{{"ar1cs":{entry},"pk":{entry},"vk":{entry},"pvk":{entry},"circuit_config":{entry}}},
-            "setup_provenance":{{"kind":"os-rng"}},
-            "toxic_waste_disclosure":{{"kind":"k","trust_model":"m"}},
-            "build":{{"circuit_repo":"r","circuit_commit":"c","ark_ar1cs_rev":"a","rustc":"r","built_at":"b"}},
-            "signature":"ed25519:00"}}"#
+            r#"{{"ar1cs_blake3":"00","setup_provenance":{{"kind":"unknown"}},
+            "artifacts":{{"ar1cs":{entry},"pk":{entry},"pvk":{entry},"circuit_config":{entry}}}}}"#
         );
         let manifest: Manifest = serde_json::from_str(&json).unwrap();
-        assert_eq!(manifest.circuit_id, "c");
+        assert_eq!(manifest.artifacts.pk.path, "x");
     }
 }

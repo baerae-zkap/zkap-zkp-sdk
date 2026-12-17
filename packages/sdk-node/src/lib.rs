@@ -277,10 +277,8 @@ fn prepare_timing(
         artifact_load_ms: load.artifact_load_ms,
         ar1cs_ms: load.artifacts.ar1cs_ms,
         pk_ms: load.artifacts.pk_ms,
-        vk_ms: load.artifacts.vk_ms,
         pvk_ms: load.artifacts.pvk_ms,
         circuit_config_ms: load.artifacts.circuit_config_ms,
-        evm_verifier_ms: load.artifacts.evm_verifier_ms,
         wasm_compile_ms,
     }
 }
@@ -663,14 +661,10 @@ pub struct JsPrepareProverTiming {
     pub ar1cs_ms: f64,
     /// Time spent loading `pk.bin`.
     pub pk_ms: f64,
-    /// Time spent loading `vk.bin`.
-    pub vk_ms: f64,
     /// Time spent loading `pvk.bin`.
     pub pvk_ms: f64,
     /// Time spent loading `config.json`.
     pub circuit_config_ms: f64,
-    /// Time spent checking the optional EVM verifier artifact.
-    pub evm_verifier_ms: f64,
     /// Time spent compiling `witness_gen.wasm` into a cached wasmtime module.
     pub wasm_compile_ms: f64,
 }

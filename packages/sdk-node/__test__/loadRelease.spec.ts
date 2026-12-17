@@ -97,13 +97,11 @@ const itPinned = binaryMissing || releaseDirMissing || witnessGenMissing ? test.
 // (the witness generator is now an app-supplied path passed directly to
 // `prove`/`prepareProver`, not part of the staged CRS bundle).
 const EXPECTED_STAGED_FILES = [
-  'Groth16Verifier.sol',
   'circuit.ar1cs',
   'config.json',
   'manifest.json',
   'pk.bin',
   'pvk.bin',
-  'vk.bin',
 ].sort()
 
 function sha256File(path: string): string {
@@ -230,9 +228,7 @@ itLR('(a) loadRelease({shape: "1-of-1"}) returns staged CRS-only bundle', (t) =>
     .sort()
   t.deepEqual(actualFiles, EXPECTED_STAGED_FILES)
 
-  const manifest = JSON.parse(result.manifestJson) as Record<string, unknown>
-  t.is(manifest['manifest_version'], '1')
-  t.is(manifest['curve'], 'bls12-381')
+  t.is(result.manifestJson, readFileSync(join(RELEASE_DIR, '1-of-1-manifest.json'), 'utf8'))
 })
 
 // ---------------------------------------------------------------------------
@@ -249,8 +245,7 @@ itLR('(b) loadRelease({shape: "3-of-6"}) returns staged CRS-only bundle', (t) =>
     .sort()
   t.deepEqual(actualFiles, EXPECTED_STAGED_FILES)
 
-  const manifest = JSON.parse(result.manifestJson) as Record<string, unknown>
-  t.is(manifest['manifest_version'], '1')
+  t.is(result.manifestJson, readFileSync(join(RELEASE_DIR, '3-of-6-manifest.json'), 'utf8'))
 })
 
 itLR('(b2) loadRelease repairs an incomplete warm-cache directory', (t) => {
@@ -258,7 +253,7 @@ itLR('(b2) loadRelease repairs an incomplete warm-cache directory', (t) => {
   purgeWarmCacheForShape(shape)
 
   const releaseSha = releaseShaForShape(shape)
-  const stagedDir = join(STAGING_ROOT, `zkap-release-${releaseSha}-${shape}`)
+  const stagedDir = join(STAGING_ROOT, `zkap-release-v2-${releaseSha}-${shape}`)
   mkdirSync(stagedDir, { recursive: true, mode: 0o700 })
 
   const result = loadFixtureRelease({ shape })
@@ -343,7 +338,7 @@ itLR('(f) loadRelease throws MalformedManifest on invalid JSON', (t) => {
 
 itLR('(f2) loadRelease succeeds for a CRS-only manifest (no witness_gen entry)', (t) => {
   // New contract: `loadRelease` stages only the CRS (manifest.json,
-  // circuit.ar1cs, pk/vk/pvk.bin, Groth16Verifier.sol, config.json). The
+  // circuit.ar1cs, pk/pvk.bin, config.json). The
   // witness generator is app-supplied directly to `prove`, so a manifest
   // WITHOUT a `witness_gen` artifact entry is the normal, expected case —
   // it must load successfully rather than being rejected.

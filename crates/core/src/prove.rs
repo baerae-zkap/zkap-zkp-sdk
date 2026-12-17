@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 use ark_ar1cs::{format::ArcsFile, prove_with_mode, PreflightMode, PreparedArcs};
-use ark_groth16::{Groth16, PreparedVerifyingKey, Proof, ProvingKey, VerifyingKey};
+use ark_groth16::{Groth16, PreparedVerifyingKey, Proof, ProvingKey};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use rand::rngs::OsRng;
 use rayon::prelude::*;
@@ -249,14 +249,10 @@ pub struct ArtifactLoadTiming {
     pub ar1cs_ms: f64,
     /// `pk.bin`.
     pub pk_ms: f64,
-    /// `vk.bin`.
-    pub vk_ms: f64,
     /// `pvk.bin`.
     pub pvk_ms: f64,
     /// `config.json`.
     pub circuit_config_ms: f64,
-    /// `Groth16Verifier.sol` hash check.
-    pub evm_verifier_ms: f64,
 }
 
 /// A loaded CRS bundle.
@@ -299,11 +295,6 @@ impl ArtifactSet {
         timing.pk_ms = elapsed_ms(start);
         expect_public_inputs("pk", pk.vk.gamma_abc_g1.len().saturating_sub(1))?;
 
-        // vk.bin is checked like the others; proving and verifying use pk and pvk.
-        let start = Instant::now();
-        load_key_unchecked::<VerifyingKey<E>>(dir, &artifacts.vk, "vk")?;
-        timing.vk_ms = elapsed_ms(start);
-
         let start = Instant::now();
         let pvk = load_key_unchecked::<PreparedVerifyingKey<E>>(dir, &artifacts.pvk, "pvk")?;
         timing.pvk_ms = elapsed_ms(start);
@@ -312,12 +303,6 @@ impl ArtifactSet {
         let start = Instant::now();
         let cfg = load_circuit_config(manifest, dir)?;
         timing.circuit_config_ms = elapsed_ms(start);
-
-        if let Some(entry) = artifacts.evm_verifier.as_ref() {
-            let start = Instant::now();
-            read_hashed(dir, entry, "evm_verifier", |_| Ok(()))?;
-            timing.evm_verifier_ms = elapsed_ms(start);
-        }
 
         timing.total_ms = elapsed_ms(total_start);
 
@@ -624,7 +609,6 @@ mod tests {
         let files = [
             ("ar1cs", "circuit.ar1cs", ar1cs),
             ("pk", "pk.bin", uncompressed(pk)),
-            ("vk", "vk.bin", uncompressed(&pk.vk)),
             (
                 "pvk",
                 "pvk.bin",
@@ -644,30 +628,12 @@ mod tests {
                 serde_json::json!({
                     "path": path,
                     "sha256": hex::encode(Sha256::digest(&bytes)),
-                    "size": bytes.len(),
-                    "kind": "test",
                 }),
             );
         }
         let manifest = serde_json::from_value(serde_json::json!({
-            "manifest_version": "1",
-            "circuit_id": "test",
-            "circuit_tag": "test",
-            "curve": "bls12-381",
-            "proof_system": "groth16",
             "ar1cs_blake3": hex::encode(arcs.body_blake3()),
-            "shape": {"num_instance": 9, "num_witness": 0, "num_constraints": 8},
-            "public_input_names": [],
             "artifacts": artifacts,
-            "setup_provenance": {"kind": "os-rng"},
-            "toxic_waste_disclosure": {"kind": "test", "trust_model": "test"},
-            "build": {
-                "circuit_repo": "test",
-                "circuit_commit": "test",
-                "ark_ar1cs_rev": "test",
-                "rustc": "test",
-                "built_at": "test"
-            }
         }))
         .unwrap();
         (dir, manifest)
@@ -739,35 +705,28 @@ mod tests {
         let (dir, manifest) = write_bundle(&pk, &arcs);
         let outside = dir.with_extension("outside");
         std::fs::create_dir_all(&outside).unwrap();
-        let target = outside.join("Groth16Verifier.sol");
-        std::fs::write(&target, b"sol").unwrap();
-        std::os::unix::fs::symlink(&target, dir.join("link.sol")).unwrap();
+        let target = outside.join("pvk.bin");
+        std::fs::write(&target, b"pvk").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("link.bin")).unwrap();
         std::fs::create_dir(dir.join("sub")).unwrap();
-        let fifo = dir.join("fifo.sol");
+        let fifo = dir.join("fifo.bin");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
         assert!(made.unwrap().success());
 
         let parent_relative = format!(
-            "../{}/Groth16Verifier.sol",
+            "../{}/pvk.bin",
             outside.file_name().unwrap().to_str().unwrap()
         );
         for path in [
             target.to_str().unwrap(),
             &parent_relative,
-            "link.sol",
+            "link.bin",
             "sub",
             "",
-            "fifo.sol",
+            "fifo.bin",
         ] {
             let mut manifest = manifest.clone();
-            manifest.artifacts.evm_verifier = Some(ArtifactEntry {
-                path: path.to_string(),
-                sha256: hex::encode(Sha256::digest(b"sol")),
-                size: 3,
-                kind: "test".into(),
-                schema_owner: None,
-                schema_ref: None,
-            });
+            manifest.artifacts.pvk.path = path.to_string();
             let e = load_error_within_a_minute(manifest, dir.clone());
             assert!(
                 matches!(e, Some(ArtifactError::UnsafePath { .. })),
@@ -783,7 +742,8 @@ mod tests {
         let (pk, arcs) = setup(8);
         let (other, _) = setup(8);
         let (dir, manifest) = write_bundle(&pk, &arcs);
-        std::fs::write(dir.join("vk.bin"), uncompressed(&other.vk)).unwrap();
+        let pvk = uncompressed(&prepare_verifying_key(&other.vk));
+        std::fs::write(dir.join("pvk.bin"), pvk).unwrap();
         let e = ArtifactSet::load(&manifest, &dir).err().unwrap();
         assert!(matches!(e, ArtifactError::HashMismatch { .. }), "{e}");
         std::fs::remove_dir_all(dir).unwrap();
