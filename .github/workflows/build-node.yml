@@ -54,6 +54,9 @@ jobs:
         run: |
           napi build --platform --release --target aarch64-apple-darwin
           napi build --platform --release --target x86_64-apple-darwin
+          # napi names the files after binaryName; the packages ship index.*.node.
+          mv zkap-zkp-node.darwin-arm64.node index.darwin-arm64.node
+          mv zkap-zkp-node.darwin-x64.node index.darwin-x64.node
 
       - name: Load the arm64 binary and check the BLS12-381 hash
         working-directory: packages/sdk-node
