@@ -636,30 +636,12 @@ mod tests {
                 serde_json::json!({
                     "path": path,
                     "sha256": hex::encode(Sha256::digest(&bytes)),
-                    "size": bytes.len(),
-                    "kind": "test",
                 }),
             );
         }
         let manifest = serde_json::from_value(serde_json::json!({
-            "manifest_version": "1",
-            "circuit_id": "test",
-            "circuit_tag": "test",
-            "curve": "bls12-381",
-            "proof_system": "groth16",
             "ar1cs_blake3": hex::encode(arcs.body_blake3()),
-            "shape": {"num_instance": 9, "num_witness": 0, "num_constraints": 8},
-            "public_input_names": [],
             "artifacts": artifacts,
-            "setup_provenance": {"kind": "os-rng"},
-            "toxic_waste_disclosure": {"kind": "test", "trust_model": "test"},
-            "build": {
-                "circuit_repo": "test",
-                "circuit_commit": "test",
-                "ark_ar1cs_rev": "test",
-                "rustc": "test",
-                "built_at": "test"
-            }
         }))
         .unwrap();
         (dir, manifest)
