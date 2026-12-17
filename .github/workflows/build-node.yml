@@ -68,7 +68,9 @@ jobs:
       # Caches ~/.cargo and ./target keyed per matrix target. The musl rows
       # build inside the napi-rs alpine container, which mounts the workspace,
       # so their ./target is host-visible and cached the same way.
+      # develop builds are released, so they compile without a restored cache.
       - name: Rust cache
+        if: github.event_name == 'pull_request'
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
