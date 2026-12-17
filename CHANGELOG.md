@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.0-rc.2] - 2026-12-17
+
+Second release candidate for 0.2.0, published under the npm `next` dist-tag.
+Install it with the exact version: `npm install @baerae/zkap-zkp@0.2.0-rc.2`.
+
 ### Fixed
 
 - **`loadRelease` no longer requires `Groth16Verifier.sol` or `vk.bin`.** A release without either was refused with `per-shape SHA256SUMS missing entry for <name>`. The SDK used neither: proving reads `pk.bin` and verifying reads `pvk.bin`. Releases that still ship them load as before; they are not staged or checked.
