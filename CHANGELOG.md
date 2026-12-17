@@ -6,10 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-## [0.2.0-rc.2] - 2026-12-17
+## [0.2.0-rc.3] - 2026-12-17
 
 Second release candidate for 0.2.0, published under the npm `next` dist-tag.
-Install it with the exact version: `npm install @baerae/zkap-zkp@0.2.0-rc.2`.
+Install it with the exact version: `npm install @baerae/zkap-zkp@0.2.0-rc.3`.
+`0.2.0-rc.2` was tagged but never published to npm.
+
+### Changed
+
+- CI: the release workflow publishes the native binaries built by the develop push of the tagged commit instead of building them again.
 
 ### Fixed
 
