@@ -132,7 +132,6 @@ directory, and stage it with `loadRelease({ releaseDir, shape })`:
   3-of-6-manifest.json
   3-of-6-circuit.ar1cs
   3-of-6-pk.bin
-  3-of-6-vk.bin
   3-of-6-pvk.bin
   3-of-6-config.json
   3-of-6-SHA256SUMS

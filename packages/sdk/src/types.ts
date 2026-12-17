@@ -83,7 +83,6 @@ export interface JsPrepareProverTiming {
   artifactLoadMs: number;
   ar1CsMs: number;
   pkMs: number;
-  vkMs: number;
   pvkMs: number;
   circuitConfigMs: number;
   wasmCompileMs: number;

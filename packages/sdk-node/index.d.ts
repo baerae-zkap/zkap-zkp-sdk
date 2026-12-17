@@ -189,8 +189,6 @@ export interface JsPrepareProverTiming {
   ar1CsMs: number
   /** Time spent loading `pk.bin`. */
   pkMs: number
-  /** Time spent loading `vk.bin`. */
-  vkMs: number
   /** Time spent loading `pvk.bin`. */
   pvkMs: number
   /** Time spent loading `config.json`. */

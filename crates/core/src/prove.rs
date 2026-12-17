@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 use ark_ar1cs::{format::ArcsFile, prove_with_mode, PreflightMode, PreparedArcs};
-use ark_groth16::{Groth16, PreparedVerifyingKey, Proof, ProvingKey, VerifyingKey};
+use ark_groth16::{Groth16, PreparedVerifyingKey, Proof, ProvingKey};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use rand::rngs::OsRng;
 use rayon::prelude::*;
@@ -249,8 +249,6 @@ pub struct ArtifactLoadTiming {
     pub ar1cs_ms: f64,
     /// `pk.bin`.
     pub pk_ms: f64,
-    /// `vk.bin`.
-    pub vk_ms: f64,
     /// `pvk.bin`.
     pub pvk_ms: f64,
     /// `config.json`.
@@ -296,11 +294,6 @@ impl ArtifactSet {
         let pk = load_key_unchecked::<ProvingKey<E>>(dir, &artifacts.pk, "pk")?;
         timing.pk_ms = elapsed_ms(start);
         expect_public_inputs("pk", pk.vk.gamma_abc_g1.len().saturating_sub(1))?;
-
-        // vk.bin is checked like the others; proving and verifying use pk and pvk.
-        let start = Instant::now();
-        load_key_unchecked::<VerifyingKey<E>>(dir, &artifacts.vk, "vk")?;
-        timing.vk_ms = elapsed_ms(start);
 
         let start = Instant::now();
         let pvk = load_key_unchecked::<PreparedVerifyingKey<E>>(dir, &artifacts.pvk, "pvk")?;
@@ -616,7 +609,6 @@ mod tests {
         let files = [
             ("ar1cs", "circuit.ar1cs", ar1cs),
             ("pk", "pk.bin", uncompressed(pk)),
-            ("vk", "vk.bin", uncompressed(&pk.vk)),
             (
                 "pvk",
                 "pvk.bin",
@@ -713,8 +705,8 @@ mod tests {
         let (dir, manifest) = write_bundle(&pk, &arcs);
         let outside = dir.with_extension("outside");
         std::fs::create_dir_all(&outside).unwrap();
-        let target = outside.join("vk.bin");
-        std::fs::write(&target, b"vk").unwrap();
+        let target = outside.join("pvk.bin");
+        std::fs::write(&target, b"pvk").unwrap();
         std::os::unix::fs::symlink(&target, dir.join("link.bin")).unwrap();
         std::fs::create_dir(dir.join("sub")).unwrap();
         let fifo = dir.join("fifo.bin");
@@ -722,7 +714,7 @@ mod tests {
         assert!(made.unwrap().success());
 
         let parent_relative = format!(
-            "../{}/vk.bin",
+            "../{}/pvk.bin",
             outside.file_name().unwrap().to_str().unwrap()
         );
         for path in [
@@ -734,7 +726,7 @@ mod tests {
             "fifo.bin",
         ] {
             let mut manifest = manifest.clone();
-            manifest.artifacts.vk.path = path.to_string();
+            manifest.artifacts.pvk.path = path.to_string();
             let e = load_error_within_a_minute(manifest, dir.clone());
             assert!(
                 matches!(e, Some(ArtifactError::UnsafePath { .. })),
@@ -750,7 +742,8 @@ mod tests {
         let (pk, arcs) = setup(8);
         let (other, _) = setup(8);
         let (dir, manifest) = write_bundle(&pk, &arcs);
-        std::fs::write(dir.join("vk.bin"), uncompressed(&other.vk)).unwrap();
+        let pvk = uncompressed(&prepare_verifying_key(&other.vk));
+        std::fs::write(dir.join("pvk.bin"), pvk).unwrap();
         let e = ArtifactSet::load(&manifest, &dir).err().unwrap();
         assert!(matches!(e, ArtifactError::HashMismatch { .. }), "{e}");
         std::fs::remove_dir_all(dir).unwrap();

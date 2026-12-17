@@ -102,7 +102,6 @@ const EXPECTED_STAGED_FILES = [
   'manifest.json',
   'pk.bin',
   'pvk.bin',
-  'vk.bin',
 ].sort()
 
 function sha256File(path: string): string {
@@ -342,7 +341,7 @@ itLR('(f) loadRelease throws MalformedManifest on invalid JSON', (t) => {
 
 itLR('(f2) loadRelease succeeds for a CRS-only manifest (no witness_gen entry)', (t) => {
   // New contract: `loadRelease` stages only the CRS (manifest.json,
-  // circuit.ar1cs, pk/vk/pvk.bin, config.json). The
+  // circuit.ar1cs, pk/pvk.bin, config.json). The
   // witness generator is app-supplied directly to `prove`, so a manifest
   // WITHOUT a `witness_gen` artifact entry is the normal, expected case —
   // it must load successfully rather than being rejected.

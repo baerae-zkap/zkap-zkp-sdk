@@ -3,9 +3,9 @@
 //! unprefixed staged directory that `ArtifactSet::load` can consume
 //! directly via `manifest_dir`.
 //!
-//! The loader is **CRS-only**: it stages the 6 per-shape CRS artifacts and
-//! nothing else; other files a release lists, such as a `Groth16Verifier.sol`,
-//! are ignored. `witness_gen.wasm` is distributed independently of the CRS
+//! The loader is **CRS-only**: it stages the 5 per-shape CRS artifacts and
+//! nothing else; other files a release lists, such as `vk.bin`
+//! or `Groth16Verifier.sol`, are ignored. `witness_gen.wasm` is distributed independently of the CRS
 //! (see [`load_witness_gen`]); it is no longer part of this bundle.
 //!
 //! ## Layout
@@ -17,7 +17,6 @@
 //!   1-of-1-manifest.json
 //!   1-of-1-circuit.ar1cs
 //!   1-of-1-pk.bin
-//!   1-of-1-vk.bin
 //!   1-of-1-pvk.bin
 //!   1-of-1-config.json
 //!   1-of-1-SHA256SUMS          # entries: unprefixed names
@@ -35,7 +34,6 @@
 //!   manifest.json
 //!   circuit.ar1cs
 //!   pk.bin
-//!   vk.bin
 //!   pvk.bin
 //!   config.json
 //!   witness_gen.<sha256 of witness_gen.json>/   # pinned loads only
@@ -127,7 +125,6 @@ const PER_SHAPE_ARTIFACTS: &[&str] = &[
     "manifest.json",
     "circuit.ar1cs",
     "pk.bin",
-    "vk.bin",
     "pvk.bin",
     "config.json",
 ];
@@ -682,7 +679,6 @@ mod tests {
         let artifacts: Vec<(&str, Vec<u8>)> = vec![
             ("circuit.ar1cs", b"ar1cs".to_vec()),
             ("pk.bin", b"pk".to_vec()),
-            ("vk.bin", b"vk".to_vec()),
             ("pvk.bin", b"pvk".to_vec()),
             ("config.json", b"{}".to_vec()),
             ("manifest.json", manifest.into_bytes()),

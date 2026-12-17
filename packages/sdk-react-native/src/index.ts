@@ -346,7 +346,7 @@ export async function generateLeafHash(
  * Generate Groth16 proofs (on-device proving).
  *
  * Requires a manifest-validated CRS directory (manifest.json, circuit.ar1cs,
- * pk.bin, vk.bin, pvk.bin, config.json) PLUS the independently-distributed
+ * pk.bin, pvk.bin, config.json) PLUS the independently-distributed
  * witness generator supplied via `request.witnessGenPath` +
  * `request.witnessGenSidecarPath` (no longer bundled in the CRS directory).
  */

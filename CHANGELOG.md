@@ -8,12 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- **`loadRelease` no longer requires `Groth16Verifier.sol`.** A release without it was refused with `per-shape SHA256SUMS missing entry for Groth16Verifier.sol`. The SDK never used the file. Releases that still ship it load as before; it is not staged or checked.
+- **`loadRelease` no longer requires `Groth16Verifier.sol` or `vk.bin`.** A release without either was refused with `per-shape SHA256SUMS missing entry for <name>`. The SDK used neither: proving reads `pk.bin` and verifying reads `pvk.bin`. Releases that still ship them load as before; they are not staged or checked.
 - **`prove`, `prepareProver` and `verify` require only the `manifest.json` fields they read**: `ar1cs_blake3` and the `path` and `sha256` of each artifact. A manifest without `setup_provenance`, `toxic_waste_disclosure`, `build` or another descriptive field was refused. `loadRelease` still returns the whole `manifestJson`.
 
 ### Removed
 
-- **BREAKING: `prepareProver`'s `timing.evmVerifierMs`.** It timed the hash check of `Groth16Verifier.sol`. Rust: `Artifacts::evm_verifier` and `ArtifactLoadTiming::evm_verifier_ms` are gone.
+- **BREAKING: `prepareProver`'s `timing.evmVerifierMs` and `timing.vkMs`.** They timed the checks of those two files. Rust: `Artifacts::evm_verifier` and `vk`, and `ArtifactLoadTiming::evm_verifier_ms` and `vk_ms`, are gone.
 - Rust: `Manifest` and `ArtifactEntry` keep only the fields the SDK reads, and `Shape`, `SetupProvenance`, `PtauRef`, `Phase2Attestation`, `ContributionPublicKeyJson`, `ToxicWasteDisclosure` and `BuildMetadata` are gone.
 
 ## [0.2.0-rc.1] - 2026-12-14

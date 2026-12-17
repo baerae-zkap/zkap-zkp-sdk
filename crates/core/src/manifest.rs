@@ -22,8 +22,6 @@ pub struct Artifacts {
     pub ar1cs: ArtifactEntry,
     /// `pk.bin`.
     pub pk: ArtifactEntry,
-    /// `vk.bin`.
-    pub vk: ArtifactEntry,
     /// `pvk.bin`.
     pub pvk: ArtifactEntry,
     /// `config.json`.
@@ -152,7 +150,7 @@ mod tests {
         let entry = r#"{"path":"x","sha256":"00","size":1}"#;
         let json = format!(
             r#"{{"ar1cs_blake3":"00","setup_provenance":{{"kind":"unknown"}},
-            "artifacts":{{"ar1cs":{entry},"pk":{entry},"vk":{entry},"pvk":{entry},"circuit_config":{entry}}}}}"#
+            "artifacts":{{"ar1cs":{entry},"pk":{entry},"pvk":{entry},"circuit_config":{entry}}}}}"#
         );
         let manifest: Manifest = serde_json::from_str(&json).unwrap();
         assert_eq!(manifest.artifacts.pk.path, "x");
