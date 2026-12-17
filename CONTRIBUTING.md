@@ -77,9 +77,12 @@ A release is one PR and a tag.
    release.
 2. Move the `[Unreleased]` notes in [`CHANGELOG.md`](./CHANGELOG.md) under
    `## [<version>] - <date>`, and open the PR.
-3. After it merges into `develop`, tag the merge commit `v<version>` and push the tag. The tag
-   runs [`.github/workflows/release.yml`](./.github/workflows/release.yml), the only way to
-   publish.
+3. After it merges into `develop`, wait until `Build Node.js binaries` and `Build React Native`
+   succeed on the merge commit. Re-run their failed jobs if a macOS runner was not available.
+4. Tag the merge commit `v<version>` and push the tag. The tag runs
+   [`.github/workflows/release.yml`](./.github/workflows/release.yml), the only way to
+   publish. It publishes the binaries those two runs built and stops if either has no
+   successful run for the commit.
 
 A release candidate follows the same steps with version `x.y.z-rc.N` and tag `vx.y.z-rc.N`.
 The workflow publishes it under the npm `next` dist-tag, so `latest` stays on the last final
