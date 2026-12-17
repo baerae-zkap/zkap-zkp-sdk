@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`loadRelease` no longer requires `Groth16Verifier.sol`.** A release without it was refused with `per-shape SHA256SUMS missing entry for Groth16Verifier.sol`. The SDK never used the file. Releases that still ship it load as before; it is not staged or checked.
+
+### Removed
+
+- **BREAKING: `prepareProver`'s `timing.evmVerifierMs`.** It timed the hash check of `Groth16Verifier.sol`. Rust: `Artifacts::evm_verifier` and `ArtifactLoadTiming::evm_verifier_ms` are gone.
+
 ## [0.2.0-rc.1] - 2026-12-14
 
 Release candidate for 0.2.0, published under the npm `next` dist-tag.

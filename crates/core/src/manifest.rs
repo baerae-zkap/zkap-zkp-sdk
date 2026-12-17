@@ -58,8 +58,6 @@ pub struct Artifacts {
     pub vk: ArtifactEntry,
     /// `pvk.bin`.
     pub pvk: ArtifactEntry,
-    /// `Groth16Verifier.sol`, optional.
-    pub evm_verifier: Option<ArtifactEntry>,
     /// `config.json`.
     pub circuit_config: ArtifactEntry,
 }

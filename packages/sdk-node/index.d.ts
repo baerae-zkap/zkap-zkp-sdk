@@ -195,8 +195,6 @@ export interface JsPrepareProverTiming {
   pvkMs: number
   /** Time spent loading `config.json`. */
   circuitConfigMs: number
-  /** Time spent checking the optional EVM verifier artifact. */
-  evmVerifierMs: number
   /** Time spent compiling `witness_gen.wasm` into a cached wasmtime module. */
   wasmCompileMs: number
 }

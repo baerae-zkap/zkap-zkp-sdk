@@ -255,8 +255,6 @@ pub struct ArtifactLoadTiming {
     pub pvk_ms: f64,
     /// `config.json`.
     pub circuit_config_ms: f64,
-    /// `Groth16Verifier.sol` hash check.
-    pub evm_verifier_ms: f64,
 }
 
 /// A loaded CRS bundle.
@@ -312,12 +310,6 @@ impl ArtifactSet {
         let start = Instant::now();
         let cfg = load_circuit_config(manifest, dir)?;
         timing.circuit_config_ms = elapsed_ms(start);
-
-        if let Some(entry) = artifacts.evm_verifier.as_ref() {
-            let start = Instant::now();
-            read_hashed(dir, entry, "evm_verifier", |_| Ok(()))?;
-            timing.evm_verifier_ms = elapsed_ms(start);
-        }
 
         timing.total_ms = elapsed_ms(total_start);
 
@@ -739,35 +731,28 @@ mod tests {
         let (dir, manifest) = write_bundle(&pk, &arcs);
         let outside = dir.with_extension("outside");
         std::fs::create_dir_all(&outside).unwrap();
-        let target = outside.join("Groth16Verifier.sol");
-        std::fs::write(&target, b"sol").unwrap();
-        std::os::unix::fs::symlink(&target, dir.join("link.sol")).unwrap();
+        let target = outside.join("vk.bin");
+        std::fs::write(&target, b"vk").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("link.bin")).unwrap();
         std::fs::create_dir(dir.join("sub")).unwrap();
-        let fifo = dir.join("fifo.sol");
+        let fifo = dir.join("fifo.bin");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
         assert!(made.unwrap().success());
 
         let parent_relative = format!(
-            "../{}/Groth16Verifier.sol",
+            "../{}/vk.bin",
             outside.file_name().unwrap().to_str().unwrap()
         );
         for path in [
             target.to_str().unwrap(),
             &parent_relative,
-            "link.sol",
+            "link.bin",
             "sub",
             "",
-            "fifo.sol",
+            "fifo.bin",
         ] {
             let mut manifest = manifest.clone();
-            manifest.artifacts.evm_verifier = Some(ArtifactEntry {
-                path: path.to_string(),
-                sha256: hex::encode(Sha256::digest(b"sol")),
-                size: 3,
-                kind: "test".into(),
-                schema_owner: None,
-                schema_ref: None,
-            });
+            manifest.artifacts.vk.path = path.to_string();
             let e = load_error_within_a_minute(manifest, dir.clone());
             assert!(
                 matches!(e, Some(ArtifactError::UnsafePath { .. })),

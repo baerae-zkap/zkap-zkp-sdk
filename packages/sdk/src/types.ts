@@ -86,7 +86,6 @@ export interface JsPrepareProverTiming {
   vkMs: number;
   pvkMs: number;
   circuitConfigMs: number;
-  evmVerifierMs: number;
   wasmCompileMs: number;
 }
 

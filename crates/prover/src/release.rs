@@ -3,8 +3,9 @@
 //! unprefixed staged directory that `ArtifactSet::load` can consume
 //! directly via `manifest_dir`.
 //!
-//! The loader is **CRS-only**: it stages the 7 per-shape CRS artifacts and
-//! nothing else. `witness_gen.wasm` is distributed independently of the CRS
+//! The loader is **CRS-only**: it stages the 6 per-shape CRS artifacts and
+//! nothing else; other files a release lists, such as a `Groth16Verifier.sol`,
+//! are ignored. `witness_gen.wasm` is distributed independently of the CRS
 //! (see [`load_witness_gen`]); it is no longer part of this bundle.
 //!
 //! ## Layout
@@ -18,9 +19,8 @@
 //!   1-of-1-pk.bin
 //!   1-of-1-vk.bin
 //!   1-of-1-pvk.bin
-//!   1-of-1-Groth16Verifier.sol
 //!   1-of-1-config.json
-//!   1-of-1-SHA256SUMS          # entries: 7 unprefixed names
+//!   1-of-1-SHA256SUMS          # entries: unprefixed names
 //!   3-of-6-* (same set)
 //!   SHA256SUMS                 # top-level (prefixed names)
 //!   generate_hash, generate_setup       # CLI binaries — NOT staged
@@ -37,7 +37,6 @@
 //!   pk.bin
 //!   vk.bin
 //!   pvk.bin
-//!   Groth16Verifier.sol
 //!   config.json
 //!   witness_gen.<sha256 of witness_gen.json>/   # pinned loads only
 //!     witness_gen.wasm
@@ -130,7 +129,6 @@ const PER_SHAPE_ARTIFACTS: &[&str] = &[
     "pk.bin",
     "vk.bin",
     "pvk.bin",
-    "Groth16Verifier.sol",
     "config.json",
 ];
 
@@ -686,7 +684,6 @@ mod tests {
             ("pk.bin", b"pk".to_vec()),
             ("vk.bin", b"vk".to_vec()),
             ("pvk.bin", b"pvk".to_vec()),
-            ("Groth16Verifier.sol", b"sol".to_vec()),
             ("config.json", b"{}".to_vec()),
             ("manifest.json", manifest.into_bytes()),
         ];
@@ -745,6 +742,18 @@ mod tests {
         write_release_fixture(&dir, "3-of-6", false);
         let loaded = load_release(&dir, "3-of-6", None).unwrap();
         assert_eq!(loaded.ar1cs_blake3, BLAKE3_KNOWN);
+    }
+
+    #[test]
+    fn load_release_ignores_files_the_prover_does_not_read() {
+        let dir = scratch_dir();
+        write_release_fixture(&dir, "1-of-1", false);
+        let sums = dir.join("1-of-1-SHA256SUMS");
+        let text = fs::read_to_string(&sums).unwrap();
+        let row = format!("{}  Groth16Verifier.sol\n", sha256_hex(b"sol"));
+        fs::write(&sums, text + &row).unwrap();
+        let loaded = load_release(&dir, "1-of-1", None).unwrap();
+        assert!(!loaded.staged_dir.join("Groth16Verifier.sol").exists());
     }
 
     #[test]

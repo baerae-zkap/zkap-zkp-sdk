@@ -134,7 +134,6 @@ directory, and stage it with `loadRelease({ releaseDir, shape })`:
   3-of-6-pk.bin
   3-of-6-vk.bin
   3-of-6-pvk.bin
-  3-of-6-Groth16Verifier.sol
   3-of-6-config.json
   3-of-6-SHA256SUMS
 ```

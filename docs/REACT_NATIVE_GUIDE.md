@@ -153,8 +153,8 @@ app-accessible storage.
 For local device smoke tests without hosted release artifacts, copy a complete
 staged release directory into app-accessible storage and pass that directory as
 `manifest_dir`. It must contain the CRS artifacts of one release
-(`manifest.json`, `circuit.ar1cs`, `pk.bin`, `vk.bin`, `pvk.bin`, `config.json`,
-`Groth16Verifier.sol`). `witness_gen.wasm` and its `witness_gen.json` sidecar
+(`manifest.json`, `circuit.ar1cs`, `pk.bin`, `vk.bin`, `pvk.bin`,
+`config.json`). `witness_gen.wasm` and its `witness_gen.json` sidecar
 ship in their own channel, must be compatible with that release's
 `ar1cs_blake3`, and are passed by path, not read from `manifest_dir`.
 

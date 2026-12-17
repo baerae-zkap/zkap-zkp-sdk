@@ -97,7 +97,6 @@ const itPinned = binaryMissing || releaseDirMissing || witnessGenMissing ? test.
 // (the witness generator is now an app-supplied path passed directly to
 // `prove`/`prepareProver`, not part of the staged CRS bundle).
 const EXPECTED_STAGED_FILES = [
-  'Groth16Verifier.sol',
   'circuit.ar1cs',
   'config.json',
   'manifest.json',
@@ -343,7 +342,7 @@ itLR('(f) loadRelease throws MalformedManifest on invalid JSON', (t) => {
 
 itLR('(f2) loadRelease succeeds for a CRS-only manifest (no witness_gen entry)', (t) => {
   // New contract: `loadRelease` stages only the CRS (manifest.json,
-  // circuit.ar1cs, pk/vk/pvk.bin, Groth16Verifier.sol, config.json). The
+  // circuit.ar1cs, pk/vk/pvk.bin, config.json). The
   // witness generator is app-supplied directly to `prove`, so a manifest
   // WITHOUT a `witness_gen` artifact entry is the normal, expected case —
   // it must load successfully rather than being rejected.
