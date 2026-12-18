@@ -111,11 +111,24 @@ Publish order is fixed:
 
 Trusted publishing notes:
 
-- After the first manual/bootstrap publish of each package, connect the package to the GitHub Actions trusted publisher on npm.
-- Once all 8 packages are linked, release publishing runs token-free through OIDC.
-- The first publish of a package runs through
-  [`.github/workflows/bootstrap-publish.yml`](./.github/workflows/bootstrap-publish.yml)
-  (and `bootstrap-publish-react-native.yml` for the React Native package).
+- All 10 packages are linked to the GitHub Actions trusted publisher (`release.yml`,
+  environment `production`), so releases publish through OIDC without a token.
+
+### Adding a new package
+
+npm links a trusted publisher only to a package that already exists. Claim the name first with
+[`.github/workflows/bootstrap-publish.yml`](./.github/workflows/bootstrap-publish.yml). It
+publishes `0.0.0-bootstrap.0`, a placeholder with no code, under the `bootstrap` dist-tag.
+
+1. Add the package to `release.yml` and `scripts/check-release-packages.mjs`.
+2. Create a granular npm token that can publish to the `@baerae` scope, with a short expiry.
+   Store it as `NPM_BOOTSTRAP_TOKEN` in the `npm-bootstrap` environment. That environment
+   requires a reviewer and is separate from `production`.
+3. Run Bootstrap Publish with the package name, first with `dry_run`, then without.
+4. On npmjs.com, link the package to the trusted publisher: repository
+   `baerae-zkap/zkap-zkp-sdk`, workflow `release.yml`, environment `production`.
+   Publish a release within 2 days, or the link expires.
+5. Delete `NPM_BOOTSTRAP_TOKEN` and revoke the token on npm.
 
 ## Commit Messages
 
