@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+First final release on BLS12-381, published under the npm `latest` dist-tag. The SDK
+code is the same as `0.2.0-rc.3`. The sections for `0.2.0-rc.1` and `0.2.0-rc.3` below
+list every change since `0.1.14`.
+
+### Upgrading from 0.1.14
+
+- **BREAKING: the SDK is BLS12-381 only.** Every host hash returns a new value and BN254 release bundles no longer load. Regenerate anchors, issuer-key Merkle leaves and roots, and audience hashes made with a BN254 SDK. An application that still uses a BN254 circuit or verifier must stay on `0.1.14`.
+- **BREAKING: import the package for your runtime.** `@baerae/zkap-zkp` is now only the Node.js layer (`/node`, `/node-sync`). Browsers use `@baerae/zkap-zkp-wasm` and React Native apps use `@baerae/zkap-zkp-react-native`. The download helpers are gone: fetch and verify release bundles yourself, then stage them with `loadRelease`.
+- **BREAKING: `prove` and `verify` have new inputs and outputs.** `prove` takes only the request, needs the witness generator paths and the Merkle path in on-chain order, and returns each proof as `uint256[16]`. `verify` takes the same words, and public inputs only as `0x` hex.
+
+### Changed
+
+- CI: the bootstrap workflow only claims a new package name on npm; it no longer publishes SDK code.
+
 ## [0.2.0-rc.3] - 2026-12-17
 
 Second release candidate for 0.2.0, published under the npm `next` dist-tag.
